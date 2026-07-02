@@ -48,6 +48,8 @@ class Fault:
 
     def __eq__(self, other):
         return self.net == other.net and self.fault_type == other.fault_type
+
+
 @dataclass
 class FaultList:
     faults:         List[Fault] = field(default_factory=list)
@@ -67,9 +69,11 @@ class FaultList:
         self.detected   = sum(1 for f in self.faults if f.detected)
         self.undetected = self.total - self.detected
 
-    def get_undetected(self) -> Listreturn [f for f in self.faults if not f.detected]
+    def get_undetected(self) -> List[Fault]:
+        return [f for f in self.faults if not f.detected]
 
-    def get_detected(self) -> Listreturn [f for f in self.faults if f.detected]
+    def get_detected(self) -> List[Fault]:
+        return [f for f in self.faults if f.detected]
 
 
 # ── Fault Modeler ─────────────────────────────────────────────────────────────
@@ -90,9 +94,12 @@ class FaultModeler:
         fault_list.update_stats()
         return fault_list
 
-    def _collect_all_nets(self) -> Setnets = set()
+    def _collect_all_nets(self) -> Set[str]:
+
+        nets = set()
         pr   = self.pr
-# Primary inputs — bit level only (no bus-level duplicates)
+
+        # Primary inputs — bit level only (no bus-level duplicates)
         for name, port in pr.ports.items():
             if port.direction == 'input':
                 for bit in port.bit_names():
@@ -142,7 +149,7 @@ def print_fault_summary(fault_list: FaultList, show_all: bool = False):
     print(f"  SA0 faults      : {fault_list.total // 2}  (net stuck permanently at logic 0)")
     print(f"  SA1 faults      : {fault_list.total // 2}  (net stuck permanently at logic 1)")
     print(f"  Detected        : {fault_list.detected}")
-print(f"  Undetected      : {fault_list.undetected}")
+    print(f"  Undetected      : {fault_list.undetected}")
     print(f"  Fault Coverage  : {fault_list.coverage}%")
 
     print(f"\n  --- COMPLETE FAULT LIST ({fault_list.total} faults) ---")

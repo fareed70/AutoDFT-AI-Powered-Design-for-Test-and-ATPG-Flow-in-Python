@@ -59,7 +59,7 @@ class ScanInserter:
                 si_source = "scan_in"
 
             else:
-si_source = ffs[i - 1].output    # prev FF Q pin
+                si_source = ffs[i - 1].output    # prev FF Q pin
 
             scan_ff = ScanFF(
                 index=i,
@@ -121,7 +121,7 @@ si_source = ffs[i - 1].output    # prev FF Q pin
         lines.append("")
 
         # Wire/Reg declarations
-for name, net in pr.nets.items():
+        for name, net in pr.nets.items():
             if net.kind == 'reg':
                 if net.width > 1:
                     lines.append(
@@ -186,8 +186,8 @@ for name, net in pr.nets.items():
                 )
 
             lines.append("    end")
-lines.append("")
 
+        lines.append("")
         lines.append("endmodule")
 
         return "\n".join(lines)

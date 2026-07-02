@@ -31,19 +31,35 @@ class Tee:
 
     def __init__(self, filepath):
         self.terminal = sys.stdout
-        self.log = open(filepath, 'w', encoding='utf-8')
+        try:
+            self.log = open(filepath, 'w', encoding='utf-8')
+        except IOError as e:
+            print(f"[ERROR] Failed to open log file {filepath}: {e}", file=sys.stderr)
+            raise
 
     def write(self, message):
-        self.terminal.write(message)
-        self.log.write(message)
-        self.log.flush()
+        try:
+            self.terminal.write(message)
+            if self.log and not self.log.closed:
+                self.log.write(message)
+                self.log.flush()
+        except Exception as e:
+            self.terminal.write(f"\n[ERROR] Failed to write to log: {e}\n")
 
     def flush(self):
         self.terminal.flush()
-        self.log.flush()
+        if self.log and not self.log.closed:
+            self.log.flush()
 
     def close(self):
-        self.log.close()
+        if self.log and not self.log.closed:
+            self.log.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -55,7 +71,7 @@ from fault_modeler import generate_faults, print_fault_summary
 from fault_collapse import run_fault_collapsing, propagate_collapsed_detections
 from atpg_random import run_random_atpg
 from atpg_dalgo import run_d_algorithm, print_dalgo_report
-from structural_atpg import run_atpg, print_structural_report
+from atpg_controller import run_atpg, print_structural_report
 from loc_atpg import run_loc_atpg
 from ai_analyzer import run_ai_analysis
 from reporter import print_terminal_report, generate_html_report
@@ -120,7 +136,8 @@ def run(args):
         f"      Module={result.module_name}  FFs={len(result.flip_flops)}  "
         f"Nets={len(result.nets)}  Assigns={len(result.assigns)}"
     )
-# ── Step 2: Scan Insertion ────────────────────────────────────────────
+
+    # ── Step 2: Scan Insertion ────────────────────────────────────────────
     print(f"\n[2/7] Scan Insertion ...")
 
     scan_out = args.input.replace('.v', '_scan.v')
@@ -206,7 +223,8 @@ def run(args):
 
     # ── Print full stuck-at fault list AFTER ATPG ─────────────────────────
     print_fault_summary(fault_list)
-# ── Step 6b: LOC ATPG — Transition Fault Coverage ─────────────────────
+
+    # ── Step 6b: LOC ATPG — Transition Fault Coverage ─────────────────────
     print(f"\n[6b] LOC ATPG — Transition Fault Coverage ...")
 
     trans_fault_list = run_loc_atpg(
@@ -265,16 +283,20 @@ def run(args):
     print(f"  Final coverage: {fault_list.coverage:.1f}%")
     print(f"\n  Log saved to : {log_file}\n")
 
-    # ── Close log file ────────────────────────────────────────────────────
-    sys.stdout = tee.terminal
-    tee.close()
+    try:
+        # ── Close log file ────────────────────────────────────────────────────
+        sys.stdout = tee.terminal
+        tee.close()
 
-    print(f"[Done] Log saved to: {log_file}")
+        print(f"[Done] Log saved to: {log_file}")
+    except Exception as e:
+        print(f"[WARNING] Failed to close log file gracefully: {e}", file=sys.stderr)
 
 
 def main():
     banner()
-parser = argparse.ArgumentParser(
+
+    parser = argparse.ArgumentParser(
         description="AutoDFT — AI-Powered DFT Flow",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
@@ -349,15 +371,19 @@ Examples:
     if args.batch:
 
         if not os.path.isfile(args.batch):
-            print(f"[ERROR] Batch file not found: {args.batch}")
+            print(f"[ERROR] Batch file not found: {args.batch}", file=sys.stderr)
             sys.exit(1)
 
-        with open(args.batch) as f:
-            for line in f:
-                line = line.strip()
+        try:
+            with open(args.batch, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
 
-                if line and not line.startswith('#'):
-                    designs.append(line)
+                    if line and not line.startswith('#'):
+                        designs.append(line)
+        except IOError as e:
+            print(f"[ERROR] Failed to read batch file {args.batch}: {e}", file=sys.stderr)
+            sys.exit(1)
 
     if args.input:
         designs.extend(args.input)
@@ -367,7 +393,7 @@ Examples:
         sys.exit(1)
 
     # Validate all files exist before starting
-for d in designs:
+    for d in designs:
         if not os.path.isfile(d):
             print(f"[ERROR] File not found: {d}")
             sys.exit(1)
@@ -425,12 +451,11 @@ for d in designs:
             # Read coverage from the last written log (run() sets stdout back)
             # Coverage is printed at end of run() — capture from fault objects
             # via the log file written
-            log = make_log_filename.__doc__     # just a marker; real values below
 
             summary.append((design, "—", "—", f"{elapsed:.0f}s", out_html))
 
         except Exception as e:
-elapsed = time.time() - t0
+            elapsed = time.time() - t0
 
             print(f"\n  [ERROR] {design} failed: {e}")
 

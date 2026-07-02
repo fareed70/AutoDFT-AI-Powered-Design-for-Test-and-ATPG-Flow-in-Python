@@ -47,7 +47,8 @@ class DRCReport:
     @property
     def high_count(self):
         return sum(1 for v in self.violations if v.severity == 'HIGH')
-@property
+
+    @property
     def pass_count(self):
         return len(self.passed)
 
@@ -155,7 +156,8 @@ message=(
             ))
 
     # ── DRC-004 ─────────────────────────────────────────────────────────────
-def _drc_004_scan_out_last_ff(self, report: DRCReport):
+
+    def _drc_004_scan_out_last_ff(self, report: DRCReport):
         if not self.chain.ffs:
             return
 
@@ -209,7 +211,7 @@ def _drc_004_scan_out_last_ff(self, report: DRCReport):
         clocks = {}
 
         for sff in self.chain.ffs:
-clk = sff.ff.clock
+            clk = sff.ff.clock
             clocks.setdefault(clk, []).append(sff.ff.output)
 
         if len(clocks) == 1:
@@ -314,7 +316,7 @@ name for name, p in self.pr.ports.items()
 
         for rst in resets:
             if rst in ff_outs:
-report.violations.append(DRCViolation(
+                report.violations.append(DRCViolation(
                     rule="DRC-010",
                     severity="MEDIUM",
                     message=(

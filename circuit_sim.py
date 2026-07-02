@@ -47,7 +47,8 @@ class ExprEvaluator:
         expr = expr.strip()
         try:
             if expr.startswith('{') and expr.endswith('}'):
-return self._eval_concat(expr[1:-1])
+                return self._eval_concat(expr[1:-1])
+
             if '?' in expr and ':' in expr:
                 return self._eval_ternary(expr)
 
@@ -147,7 +148,9 @@ return self._eval_concat(expr[1:-1])
 
         return result
 
-    def _split_concat(self, s: str) -> Listparts, depth, start = [], 0, 0
+    def _split_concat(self, s: str) -> List[str]:
+
+        parts, depth, start = [], 0, 0
 
         for i, ch in enumerate(s):
             if ch in '({':
@@ -164,7 +167,7 @@ return self._eval_concat(expr[1:-1])
     def _guess_width(self, expr: str) -> int:
         m = re.match(r"(\d+)'[bhd]", expr)
         if m:
-return int(m.group(1))
+            return int(m.group(1))
 
         m = re.match(r'\w+\[(\d+):(\d+)\]', expr)
         if m:
@@ -224,7 +227,8 @@ class CircuitSimulator:
         self._sorted_net_names = sorted(all_names, key=len, reverse=True)
 
     # ── Initialization ────────────────────────────────────────────────────────
-def reset(self):
+
+    def reset(self):
         """Initialize all nets to 0."""
         self.nets = {}
 
@@ -279,7 +283,8 @@ def reset(self):
 
                     if fault_net and bit == fault_net:
                         bval = fault_val
-self.nets[bit] = bval
+
+                    self.nets[bit] = bval
 
         # Apply fault on any remaining net
         if fault_net and fault_net in self.nets:
@@ -333,7 +338,7 @@ self.nets[bit] = bval
     def _sync_bus_from_bits(self):
         """Recompute bus-level values from individual bit values."""
         for name, net in self._multi_bit_nets:
-val = 0
+            val = 0
             bits = self._net_bit_names[name]
 
             for i, bit_name in enumerate(bits):
@@ -394,7 +399,7 @@ val = 0
         self.set_inputs(pi_values)
 
         # Inject fault on net and sync bus
-if fault_net in self.nets:
+        if fault_net in self.nets:
             self.nets[fault_net] = fault_val
             net_base = fault_net.split('[')[0]
             self._sync_bus_from_bits()

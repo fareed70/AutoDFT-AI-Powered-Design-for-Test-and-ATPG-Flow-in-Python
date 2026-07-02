@@ -95,7 +95,7 @@ class RandomATPG:
         for net, val in good.items():
             if faulty.get(net, val) != val:
                 return True
-return False
+        return False
 
 
 # ── Helper ────────────────────────────────────────────────────────────────────
@@ -144,7 +144,7 @@ if __name__ == "__main__":
     from fault_modeler import generate_faults
 
     filepath = sys.argv[1] if len(sys.argv) > 1 else "sample_design.v"
-num_pat     = int(sys.argv[2]) if len(sys.argv) > 2 else 500
+    num_pat     = int(sys.argv[2]) if len(sys.argv) > 2 else 500
 
     result      = parse_verilog(filepath)
     fault_list  = generate_faults(result)

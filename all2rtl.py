@@ -52,7 +52,7 @@ def detect_format(filepath: str) -> str:
         .bench extension                           → 'bench'
         .v with >= 10 'assign' statements          → 'structural_v' (ISCAS-style)
         .v with 'case(' or blocking regs           → 'behavioral_v' (ITC-99-style)
-anything else                              → 'unknown'
+        anything else                              → 'unknown'
     """
 
     ext = os.path.splitext(filepath)[1].lower()
@@ -111,7 +111,7 @@ def canonicalize_gate(gtype: str) -> str:
     """
 
     g = gtype.upper().rstrip('0123456789')     # strip trailing digits
-return _GATE_CANON.get(g)
+    return _GATE_CANON.get(g)
 
 def _gate_expression(canon: str, ins: list) -> str:
     """Build a Verilog expression for a canonical gate type."""
@@ -160,8 +160,11 @@ def _parse_bench(filepath: str, verbose: bool = True):
     inputs, outputs, gates, dffs = [], [], [], []
     skipped = []
 
-    with open(filepath, 'r', errors='replace') as f:
-        lines = f.readlines()
+    try:
+        with open(filepath, 'r', errors='replace', encoding='utf-8') as f:
+            lines = f.readlines()
+    except (OSError, IOError) as e:
+        raise IOError(f"Failed to read bench file {filepath}: {e}")
 
     for lineno, raw in enumerate(lines, 1):
 
@@ -169,7 +172,8 @@ def _parse_bench(filepath: str, verbose: bool = True):
 
         if not line or line.startswith('#'):
             continue
-# INPUT(net)
+
+        # INPUT(net)
         m = re.match(r'INPUT\s*\(\s*(.+?)\s*\)', line, re.IGNORECASE)
         if m:
             inputs.append(_sanitize(m.group(1)))
@@ -230,7 +234,7 @@ def _generate_bench_verilog(module_name: str, inputs: list, outputs: list,
 
     seq_ports = ['clk', 'rst_n'] if has_seq else []
     port_list = inputs + seq_ports + outputs
-L = []
+    L = []
 
     L += [
         f'// {"=" * 58}',
@@ -290,7 +294,7 @@ L = []
             L.append(f'    assign {out} = {expr};')
 
     # Sequential always block
-if dffs:
+    if dffs:
         L += [
             '',
             '    // ── Sequential Logic (D Flip-Flops) ' + '─' * 24,
@@ -335,8 +339,11 @@ def convert_bench(src: str, dst: str, verbose: bool = True) -> dict:
         dffs
     )
 
-    with open(dst, 'w') as f:
-        f.write(verilog)
+    try:
+        with open(dst, 'w') as f:
+            f.write(verilog)
+    except (OSError, IOError) as e:
+        raise IOError(f"Failed to write Verilog to {dst}: {e}")
 
     return {
         'inputs': len(inputs),
@@ -370,6 +377,8 @@ def _substitute_params(text: str, params: dict) -> str:
         text = re.sub(r'\b' + re.escape(name) + r'\b(?!\s*=)', val, text)
 
     return text
+
+
 def _extract_reg_names(text: str) -> set:
     regs = set()
 
@@ -447,7 +456,7 @@ def _find_clocked_ranges(text: str) -> list:
         scan_from = body_at + bm.end()
 
         depth, i = 1, scan_from
-while i < len(text) and depth > 0:
+        while i < len(text) and depth > 0:
 
             comp = re.match(
                 r'\b(endmodule|endcase|endfunction|endtask|endgenerate)\b',
@@ -500,8 +509,11 @@ def _convert_blocking_in_range(text: str, s: int, e: int,
 def convert_behavioral_v(src: str, dst: str, verbose: bool = True) -> dict:
     """Apply itc2rtl transformations to ITC-99 behavioral Verilog."""
 
-    with open(src, 'r', errors='replace') as f:
-        text = f.read()
+    try:
+        with open(src, 'r', errors='replace') as f:
+            text = f.read()
+    except (OSError, IOError) as e:
+        raise IOError(f"Failed to read behavioral Verilog {src}: {e}")
 
     params = _extract_params(text)
     reg_names = _extract_reg_names(text)
@@ -525,8 +537,11 @@ def convert_behavioral_v(src: str, dst: str, verbose: bool = True) -> dict:
         f'// {"=" * 58}\n'
     )
 
-    with open(dst, 'w') as f:
-f.write(header + text)
+    try:
+        with open(dst, 'w') as f:
+            f.write(header + text)
+    except (OSError, IOError) as e:
+        raise IOError(f"Failed to write to {dst}: {e}")
 
     return {
         'params': len(params),
@@ -543,15 +558,21 @@ f.write(header + text)
 def passthrough_v(src: str, dst: str) -> dict:
     """Copy structural Verilog with a header note."""
 
-    with open(src, 'r', errors='replace') as f:
-        text = f.read()
+    try:
+        with open(src, 'r', errors='replace') as f:
+            text = f.read()
+    except (OSError, IOError) as e:
+        raise IOError(f"Failed to read {src}: {e}")
 
     n_assign = len(re.findall(r'\bassign\b', text))
     n_dff = len(re.findall(r'<=', text))
 
     if src != dst:
-        with open(dst, 'w') as f:
-            f.write(text)
+        try:
+            with open(dst, 'w') as f:
+                f.write(text)
+        except (OSError, IOError) as e:
+            raise IOError(f"Failed to write to {dst}: {e}")
 
     return {'assigns': n_assign, 'nbas': n_dff, 'lines': len(text.splitlines())}
 
@@ -592,7 +613,7 @@ def convert_file(src: str, out_dir: str = None) -> tuple:
 
 
 def collect_files(args: list) -> list:
-"""Expand directories and globs from argv into a flat list of file paths."""
+    """Expand directories and globs from argv into a flat list of file paths."""
     files = []
 
     for arg in args:
@@ -660,7 +681,7 @@ def main():
 
         try:
             dst, fmt_used, stats = convert_file(src)
-dst_name = os.path.basename(dst) if dst else '-'
+            dst_name = os.path.basename(dst) if dst else '-'
 
             results.append((name, fmt, dst_name, stats))
 

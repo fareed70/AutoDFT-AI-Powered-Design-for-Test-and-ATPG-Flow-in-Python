@@ -27,7 +27,8 @@ class Port:
     msb: int = 0
     lsb: int = 0
 
-    def bit_names(self) -> Listif self.width == 1:
+    def bit_names(self) -> List[str]:
+        if self.width == 1:
             return [self.name]
 
         return [f"{self.name}[{i}]" for i in range(self.lsb, self.msb + 1)]
@@ -41,7 +42,8 @@ class Net:
     msb: int = 0
     lsb: int = 0
 
-    def bit_names(self) -> Listif self.width == 1:
+    def bit_names(self) -> List[str]:
+        if self.width == 1:
             return [self.name]
 
         return [f"{self.name}[{i}]" for i in range(self.lsb, self.msb + 1)]
@@ -52,7 +54,7 @@ class FlipFlop:
     output: str         # Q pin — reg bit name e.g. counter[0]
     d_input: str        # D pin expression
     clock: str          # clock net name
-reset: Optional[str] = None     # reset net name (if any)
+    reset: Optional[str] = None     # reset net name (if any)
     reset_val: str = '0'            # reset value
     posedge: bool = True            # True=posedge, False=negedge
 
@@ -108,7 +110,8 @@ class VerilogParser:
             clocks=clocks,
             resets=resets,
         )
-return self.result
+
+        return self.result
 
     # ── Private — cleaning ────────────────────────────────────────────────
 
@@ -185,7 +188,7 @@ return self.result
         # Parse wire declarations
 
         for m in re.finditer(
-r'\bwire\s+(?:\[(\d+):(\d+)\]\s+)?(\w+)', self.content
+            r'\bwire\s+(?:\[(\d+):(\d+)\]\s+)?(\w+)', self.content
         ):
             msb_s, lsb_s, name = m.group(1), m.group(2), m.group(3)
 
@@ -261,7 +264,7 @@ r'\bwire\s+(?:\[(\d+):(\d+)\]\s+)?(\w+)', self.content
                 clocks.append(clk_name)
 
             if rst_name and rst_name not in resets:
-resets.append(rst_name)
+                resets.append(rst_name)
 
             # Extract body of this always block
             body = self._extract_block_body(self.content, m.end())
@@ -319,7 +322,9 @@ resets.append(rst_name)
         rst: Optional[str],
         posedge: bool,
         nets: Dict[str, Net]
-    ) -> Listffs = []
+    ) -> List[FlipFlop]:
+
+        ffs = []
 
         nba_pat = re.compile(
             r'(\w+(?:\[\d+(?::\d+)?\])?)\s*<=\s*([^;]+);'
@@ -337,7 +342,6 @@ resets.append(rst_name)
                 r'if\s*\(\s*[!~]?\s*' + re.escape(rst) + r'\s*\)(.*?)else(.*)',
                 re.DOTALL
             )
-)
 
             m = split_pat.match(body.strip())
 
@@ -418,7 +422,8 @@ resets.append(rst_name)
                             posedge=posedge,
                         )
                     )
-else:
+
+            else:
 
                 d_input = (
                     f"({enable_cond}) ? ({rhs}) : ({lhs})"
@@ -440,7 +445,9 @@ else:
 
     # ── Private — assign ──────────────────────────────────────────────────
 
-    def _parse_assigns(self) -> Listassigns = []
+    def _parse_assigns(self) -> List[AssignStmt]:
+
+        assigns = []
         seen_lhs = set()
 
         # Explicit assign statements: assign X = expr;
@@ -497,7 +504,8 @@ def parse_verilog(filepath: str) -> ParseResult:
 
 
 def print_summary(result: ParseResult):
-SEP = '=' * 65
+
+    SEP = '=' * 65
 
     print(f"\n{SEP}")
     print(f"  VERILOG PARSER — {result.module_name}")

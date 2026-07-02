@@ -202,7 +202,8 @@ def generate_v1_pattern(fault: Fault,
 
         if input_reqs:
             required.update(input_reqs)
-return justify(required, circuit)
+
+    return justify(required, circuit)
 
 
 # ── Detailed Pattern Printer ──────────────────────────────────────────────────
@@ -252,7 +253,8 @@ def print_detected_fault_detail(fault:         Fault,
     print(f"  {SEP}")
 
     # ── V1 Pattern ────────────────────────────────────────────────────────────
-print(f"\n  ── V1 PATTERN  (loaded via scan chain before test) ──")
+
+    print(f"\n  ── V1 PATTERN  (loaded via scan chain before test) ──")
 
     print(f"\n    Primary Inputs:")
     for name, port in parse_result.ports.items():
@@ -352,7 +354,7 @@ def run_random_loc(sim: BitParallelSim,
         batch_end   = min(batch_start + BATCH_SIZE, num_patterns)
         n           = batch_end - batch_start
         active_mask = (1 << n) - 1
-batch_pis = all_pis[batch_start:batch_end]
+        batch_pis = all_pis[batch_start:batch_end]
         batch_ffs = all_ffs[batch_start:batch_end]
 
         v1_comb, v2_comb = simulate_loc(sim, batch_pis, batch_ffs, n)
@@ -407,7 +409,8 @@ batch_pis = all_pis[batch_start:batch_end]
             f"V2 saw {f.net}={1 if f.fault_type=='STR' else 0} "
             f"→ {1 if f.fault_type=='STR' else 0} transition"
         )
-if verbose:
+
+        if verbose:
             # Full detail for small circuits
             print_detected_fault_detail(
                 f, pat_num, "LOC Random",
@@ -505,7 +508,7 @@ Step 5 — Compare at observable
         print(f"  {'-'*62}")
         print(f"  Pattern details — format:")
         print(f"  [STR/STF] net  Pat#N  V1=x✓  V2_good=x✓  V2_faulty=x✗  → transition")
-print(f"  {'-'*62}")
+        print(f"  {'-'*62}")
 
     trans_fault_list, elapsed_r = run_random_loc(
         sim, trans_fault_list, obs_set, parse_result, num_patterns, seed,
@@ -557,7 +560,8 @@ print(f"  {'-'*62}")
 
         # ── Step 2: Generate V1 pattern via backward justification ───────────
         v1_result = generate_v1_pattern(fault, circuit, parse_result)
-if v1_result is None:
+
+        if v1_result is None:
             if verbose:
                 print(f"    Step 2 — V1 pattern      : FAILED — cannot justify "
                       f"{fault.net}={init_val}")
@@ -671,7 +675,8 @@ if v1_result is None:
                 reason = f"Transition incomplete: V2[{fault.net}]={v2_val} (need {new_val})"
             else:
                 reason = "Observable check failed — transition not visible at any FF/PO"
-if verbose:
+
+            if verbose:
                 print(f"                 {reason}")
                 print(f"      → NOT VERIFIED — {reason}")
 

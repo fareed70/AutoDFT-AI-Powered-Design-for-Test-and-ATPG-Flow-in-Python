@@ -71,7 +71,8 @@ class StructuralFaultAnalysis:
                 self.net_fanout[ref].append(ff.output)
                 self.net_fanout[ref].append(ff.output.split('[')[0])
 
-    def _nets_in_expr(self, expr: str) -> List"""Extract net names referenced in a Verilog expression."""
+    def _nets_in_expr(self, expr: str) -> List[str]:
+        """Extract net names referenced in a Verilog expression."""
         import re
 
         # Find identifiers – filter out Verilog keywords and numbers
@@ -106,7 +107,7 @@ class StructuralFaultAnalysis:
 
             for downstream in self.net_fanout.get(net, []):
                 if downstream in observable:
-return True
+                    return True
 
                 if downstream not in visited:
                     queue.append(downstream)
@@ -157,7 +158,7 @@ return True
 
             # Primary input faults — controllable, check observability
             if fault.net in self._input_nets or net_base in self._input_nets:
-if self._reaches_observable(fault.net):
+                if self._reaches_observable(fault.net):
                     fault.detected = True
                     fault.detecting_pattern = -5
                     detected_pi += 1
@@ -251,7 +252,8 @@ def run_atpg(parse_result: ParseResult,
     fault_list, random_cov = run_parallel_atpg(
         parse_result, fault_list, num_patterns, seed
     )
-print(f"\n  Phase 1 complete – Coverage: {fault_list.coverage:.1f}%")
+
+    print(f"\n  Phase 1 complete – Coverage: {fault_list.coverage:.1f}%")
 
     # ── Phase 2: Fault-Directed Targeted ATPG ───────────────────────────────
     # For each undetected fault: generate one specific pattern via backward
@@ -309,7 +311,8 @@ print(f"\n  Phase 1 complete – Coverage: {fault_list.coverage:.1f}%")
     print(f"    Controllability: Complete scan = full controllability (always YES)")
     print(f"    Observability:   BFS backward from FF outputs + Primary Outputs")
     print(f"  {'='*60}")
-start       = time.time()
+
+    start       = time.time()
     undetected  = fault_list.get_undetected()
     ff_out_set  = {ff.output for ff in parse_result.flip_flops}
     ff_base_set = {ff.output.split('[')[0] for ff in parse_result.flip_flops}
@@ -421,7 +424,7 @@ def print_structural_report(fault_list: FaultList):
     print(f"  Total faults     : {fault_list.total}")
     print(f"  Detected         : {fault_list.detected}")
     print(f"  Redundant        : {fault_list.redundant}")
-print(f"  Fault Coverage  : {fault_list.coverage}%")
+    print(f"  Fault Coverage  : {fault_list.coverage}%")
 
     print(f"\n  Note: Coverage is structural (scan-based DFT analysis).")
     print(f"        All FF faults detectable via scan shift-in/shift-out.")

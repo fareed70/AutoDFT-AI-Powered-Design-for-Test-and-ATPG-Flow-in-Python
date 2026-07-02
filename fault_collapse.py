@@ -49,7 +49,7 @@ always reported on the ORIGINAL (full) fault list.
 import re
 import shutil
 from dataclasses import dataclass, field
-from typing import List, Dict, Set, Optional
+from typing import List, Dict, Set, Optional, Tuple
 
 from fault_modeler import Fault, FaultList
 from verilog_parser import ParseResult
@@ -112,17 +112,20 @@ class FaultCollapser:
 
     # ── Gate extraction ────────────────────────────────────────────────────
 
-    def _extract_gates(self) -> Listgates = []
+    def _extract_gates(self) -> List[Dict]:
+
+        gates = []
 
         for assign in self.pr.assigns:
-g = self._classify(assign.lhs.strip(), assign.rhs.strip())
+            g = self._classify(assign.lhs.strip(), assign.rhs.strip())
 
             if g:
                 gates.append(g)
 
         return gates
 
-    def _classify(self, lhs: str, rhs: str) -> Optional# NOT or BUF: single operand (with or without leading ~ / !)
+    def _classify(self, lhs: str, rhs: str) -> Optional[Dict]:
+        # NOT or BUF: single operand (with or without leading ~ / !)
         m = re.match(r'^(~|!)\s*([\w\[\]]+)\s*$', rhs)
 
         if m:
@@ -208,8 +211,10 @@ g = self._classify(assign.lhs.strip(), assign.rhs.strip())
         out = gate['output']
         ins = gate['inputs']
 
-        def get(net: str, t: str) -> Optionalreturn self._fault_map.get((net, t))
-def _record(kept_f: Fault, drop_f: Fault, rule: str, reason: str):
+        def get(net: str, t: str) -> Optional[Fault]:
+            return self._fault_map.get((net, t))
+
+        def _record(kept_f: Fault, drop_f: Fault, rule: str, reason: str):
             if not kept_f or not drop_f:
                 return
 
@@ -299,7 +304,7 @@ def _record(kept_f: Fault, drop_f: Fault, rule: str, reason: str):
             out_sa0 = get(out, 'SA0')
 
             if out_sa0:
-for a in ins:
+                for a in ins:
                     in_sa0 = get(a, 'SA0')
 
                     if in_sa0:
@@ -370,16 +375,17 @@ for a in ins:
 
             if out_sa0:
                 rep_sa1 = next((get(a, 'SA1') for a in ins if get(a, 'SA1')), None)
-if rep_sa1:
-                dom(
-                    rep_sa1,
-                    out_sa0,
-                    f"NAND gate: {rep_sa1.net}/SA1 DOMINATES {out}/SA0\n"
-                    f"            Test for {rep_sa1.net}/SA1: input=0, others=1 → NAND=1 normally; "
-                    f"fault makes input=1 → AND=1 → NAND=0\n"
-                    f"            This SAME pattern detects {out}/SA0 (output stuck-at-0 when=1)\n"
-                    f"            Drop {out}/SA0; any input/SA1 detection covers it"
-                )
+
+                if rep_sa1:
+                    dom(
+                        rep_sa1,
+                        out_sa0,
+                        f"NAND gate: {rep_sa1.net}/SA1 DOMINATES {out}/SA0\n"
+                        f"            Test for {rep_sa1.net}/SA1: input=0, others=1 → NAND=1 normally; "
+                        f"fault makes input=1 → AND=1 → NAND=0\n"
+                        f"            This SAME pattern detects {out}/SA0 (output stuck-at-0 when=1)\n"
+                        f"            Drop {out}/SA0; any input/SA1 detection covers it"
+                    )
 
         elif gt == 'OR':
 

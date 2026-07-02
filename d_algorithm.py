@@ -194,7 +194,8 @@ def sensitize_choices(
     This lets D-algorithm backtrack to a different choice if the first conflicts
     with propagation requirements during justification.
     """
-activate_val = 1 if fault.fault_type == 'SA0' else 0
+
+    activate_val = 1 if fault.fault_type == 'SA0' else 0
     base = {fault.net: activate_val}
 
     net_base = fault.net.split('[')[0]
@@ -246,10 +247,10 @@ activate_val = 1 if fault.fault_type == 'SA0' else 0
                 choices.append(c)
 
     elif gtype in ('NOT', 'INV'):
-        choices.append({**base, inputs1 - activate_val})
+        choices.append({**base, inputs[0]: 1 - activate_val})
 
     elif gtype == 'BUF':
-        choices.append({**base, inputsactivate_val})
+        choices.append({**base, inputs[0]: activate_val})
 
     else:
         choices.append(base)
@@ -330,7 +331,7 @@ def propagate_paths(
     visited = set()
 
     while queue and len(found) < max_paths:
-net, curr_d, reqs = queue.popleft()
+        net, curr_d, reqs = queue.popleft()
 
         state = (net, curr_d, frozenset(reqs.items()))
         if state in visited:
@@ -465,7 +466,7 @@ def justify(
 
             if inp not in assigned:
                 assigned[inp] = req_val
-queue.append((inp, req_val))
+                queue.append((inp, req_val))
 
     return pi_vals, ff_vals
 
@@ -508,12 +509,12 @@ def _gate_input_reqs(
         if output_val == 1:
             return {inp: 0 for inp in inputs}    # all must be 0
         else:
-            return {inputs1}               # first input = 1
+            return {inputs[0]: 1}               # first input = 1
 
     if gtype == 'XOR':
         if len(inputs) >= 2:
-            return {inputs[0]: 0, inputsoutput_val}
-        return {inputsoutput_val}
+            return {inputs[0]: 0, inputs[1]: output_val}
+        return {inputs[0]: output_val}
 
     return None      # UNKNOWN gate
 
@@ -667,7 +668,8 @@ Only simulation-verified patterns count toward coverage.
         if not prop_list:
             if verbose:
                 print(f"    Step 2 Propagate: FAILED — no path to scan FF or PO")
-fault.redundant_reason = (
+
+            fault.redundant_reason = (
                 "D-algo: No forward propagation path from fault net "
                 "to any scan FF D-input or primary output"
             )
@@ -743,7 +745,8 @@ fault.redundant_reason = (
                 f"D-algo: Sensitize→Propagate→Justify→Simulate(VERIFIED) "
                 f"| PIs={pi_vals} | {len(ff_vals)} FF scan states"
             )
-detected += 1
+
+            detected += 1
 
         else:
 

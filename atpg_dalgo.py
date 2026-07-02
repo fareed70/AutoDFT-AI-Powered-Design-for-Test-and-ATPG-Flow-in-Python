@@ -60,7 +60,7 @@ class DAlgorithm:
         start = time.time()
 
         for i, fault in enumerate(testable):
-found = self._target_fault(fault, fault_list)
+            found = self._target_fault(fault, fault_list)
             status = "DETECTED" if found else "REDUNDANT"
 
             if not found:
@@ -145,7 +145,8 @@ found = self._target_fault(fault, fault_list)
                 return True
 
         return False
-def _try_biased_random(
+
+    def _try_biased_random(
         self,
         fault: Fault,
         fault_val: int,
@@ -224,7 +225,7 @@ def _try_biased_random(
                 break
 
         for _ in range(self.max_backtracks):
-pi = self.sim.random_pi()
+            pi = self.sim.random_pi()
             ff_init = self.sim.random_ff_state()
 
             # Force all valid_reg, enable_prev etc. to 1 to enable data paths
