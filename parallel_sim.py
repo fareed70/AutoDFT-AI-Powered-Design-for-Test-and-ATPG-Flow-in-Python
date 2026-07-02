@@ -94,7 +94,7 @@ class BPConverter:
         expr = re.sub(r"1'b1", str(MASK64), expr)
         expr = self._BIN.sub(
             lambda m: str(int(m.group(1).replace('x', '0').replace('z', '0'), 2)), expr)
-expr = self._HEX.sub(lambda m: str(int(m.group(1), 16)), expr)
+        expr = self._HEX.sub(lambda m: str(int(m.group(1), 16)), expr)
         expr = self._DEC.sub(lambda m: m.group(1), expr)
         return expr
 
@@ -189,7 +189,9 @@ Each bit selects independently based on cond bit.
 
         return result
 
-    def _split(self, s: str) -> Listparts, depth, start = [], 0, 0
+    def _split(self, s: str) -> List[str]:
+
+        parts, depth, start = [], 0, 0
 
         for i, ch in enumerate(s):
             if ch in '({': depth += 1
@@ -270,7 +272,7 @@ One gate evaluation → 64 patterns evaluated in one Python operation.
                     py_rhs_bit = self.v2p.get(rhs_bit, _to_py_name(rhs_bit))
 
                     try:
-code = compile(py_rhs_bit, '<bp_assign>', 'eval')
+                        code = compile(py_rhs_bit, '<bp_assign>', 'eval')
                     except Exception:
                         code = compile('0', '<bp_assign>', 'eval')
 
