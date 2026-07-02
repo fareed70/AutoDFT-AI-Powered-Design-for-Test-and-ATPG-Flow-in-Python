@@ -338,7 +338,8 @@ One gate evaluation → 64 patterns evaluated in one Python operation.
                 code = compile(py_d, '<bp_ff>', 'eval')
             except Exception:
                 code = compile('0', '<bp_ff>', 'eval')
-self._ff_codes.append((ff.output, py_out, code))
+
+            self._ff_codes.append((ff.output, py_out, code))
 
         # Build fanout for cone-of-influence
         self._fanout: Dict[str, List[str]] = defaultdict(list)
