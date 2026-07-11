@@ -1,0 +1,9 @@
+# Exclude benchmark inputs and generated run artifacts from GitHub language
+# statistics (Linguist) — the tool itself is pure Python.
+ISCAS89/** linguist-vendored
+ITC-99/** linguist-vendored
+*.html linguist-generated
+*.v linguist-generated
+*.bench linguist-vendored
+*.log linguist-generated
+log* linguist-generated
