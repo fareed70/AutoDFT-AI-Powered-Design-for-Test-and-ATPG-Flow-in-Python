@@ -122,6 +122,45 @@ Run artifacts (`*_struct.v`, `*_scan.v`, `*.log`, `*_report.html`) are
 generated per design next to the input file. This repository includes the
 artifacts from full ISCAS-89 / ITC-99 benchmark runs as reference results.
 
+## Known Limitations
+
+AutoDFT is an educational / research tool, not a replacement for commercial
+ATPG. Its honest limitations:
+
+- **Structural netlists only.** The parser handles gate-level structural
+  Verilog of the style produced by the included converters (`assign`
+  expressions + simple flip-flop `always` blocks). Behavioral RTL, module
+  hierarchy, and the full IEEE-1364 language are not supported.
+- **Single clock domain, single scan chain, full scan.** Multi-clock designs
+  fail DRC (DRC-006) and would need separate chains per domain. There is no
+  partial scan and no test compression (EDT) — scan test time scales with FF
+  count.
+- **Limited fault models.** Single stuck-at and transition faults only.
+  Transition ATPG is Launch-on-Capture only (no Launch-on-Shift); there are
+  no path-delay, bridging, IDDQ, or cell-aware models.
+- **Optimistic equivalence crediting.** When a representative fault is
+  detected, every fault in its equivalence class is credited via fault
+  collapsing. Equivalence chains that cross fanout branches can over-credit
+  coverage relative to fault-by-fault simulation of the original
+  (uncollapsed) list.
+- **Structural detection steps are not simulation-verified.** The FF
+  scan-shift test (Step A) and PI observability check (Step B) mark faults
+  detected by structural argument, unlike the pattern-based phases which are
+  confirmed by fault simulation.
+- **The D-algorithm contributes little on large sequential circuits.** Its
+  backward justification frequently fails on reconvergent fanout (zero
+  detections on b20/b21); the SAT engine does the deterministic heavy
+  lifting in practice.
+- **Pure-Python performance.** Large benchmarks take substantial runtime
+  (the SAT phase is capped at 1 hour and aborted faults are counted as
+  undetected — b20/b21 each had ~2,000 aborts, so their reported coverage is
+  a lower bound). Commercial tools are orders of magnitude faster.
+- **No tester-format pattern export or compaction.** Patterns are reported
+  in logs and the HTML dashboard but are not written out as STIL/WGL, and no
+  static/dynamic pattern compaction is performed.
+- **AI analysis needs a specific endpoint.** `--ai` targets an AMD Genie
+  service and is off by default; the rest of the flow runs fully offline.
+
 ## Documentation
 
 See [DOCUMENTATION.md](DOCUMENTATION.md) for the full flow description,
