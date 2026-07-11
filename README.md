@@ -163,9 +163,16 @@ ATPG. Its honest limitations:
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full flow description,
-algorithm details, coverage definitions, and report walkthrough
-(also available as [AutoDFT_Documentation.pdf](AutoDFT_Documentation.pdf)).
+- **[IMPLEMENTATION.md](IMPLEMENTATION.md)** — in-depth implementation guide
+  ([PDF](AutoDFT_Implementation.pdf)): DFT theory from first principles connected
+  to the exact code — scan insertion, DRC, fault collapsing (equivalence/dominance),
+  the bit-parallel event-driven fault simulator, backward justification (BFS),
+  the D-Algorithm, the CDCL SAT solver and CNF miter encoding, LOC transition
+  ATPG, and coverage accounting — with verbatim evidence from the benchmark logs.
+  Written so a student new to DFT can follow every step.
+- **[DOCUMENTATION.md](DOCUMENTATION.md)** — user-level flow description,
+  CLI usage, coverage definitions, and report walkthrough
+  (also available as [AutoDFT_Documentation.pdf](AutoDFT_Documentation.pdf)).
 
 ## License
 
