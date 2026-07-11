@@ -158,7 +158,7 @@ ATPG. Its honest limitations:
 - **No tester-format pattern export or compaction.** Patterns are reported
   in logs and the HTML dashboard but are not written out as STIL/WGL, and no
   static/dynamic pattern compaction is performed.
-- **AI analysis needs a specific endpoint.** `--ai` targets an Claude API
+- **AI analysis needs a specific endpoint.** `--ai` targets a Claude API
   service and is off by default; the rest of the flow runs fully offline.
 
 ## Documentation
