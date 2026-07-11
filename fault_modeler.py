@@ -23,11 +23,12 @@ from verilog_parser import ParseResult
 @dataclass
 class Fault:
     net:             str         # net name e.g. 'counter[0]', 'load_edge'
-    fault_type:      str         # 'SA0' | 'SA1'
+    fault_type:      str         # 'SA0' | 'SA1' | 'STR' | 'STF'
     detected:        bool = False
     detecting_pattern: int = -1   # pattern index that detected this fault
     detection_method:  str = ''    # how it was detected (human-readable)
     redundant_reason:  str = ''    # why it is redundant/undetected
+    untestable:      bool = False  # PROVEN untestable (deterministic proof)
 
     @property
     def name(self) -> str:
@@ -39,6 +40,9 @@ class Fault:
             pat = f" [pattern {self.detecting_pattern+1}]" \
                   if self.detecting_pattern >= 0 else ""
             return f"DETECTED{pat} — {self.detection_method}"
+
+        if self.untestable:
+            return f"UNTESTABLE (proven) — {self.redundant_reason}"
 
         reason = self.redundant_reason or "not activated by any pattern"
         return f"UNDETECTED — {reason}"
@@ -57,17 +61,35 @@ class FaultList:
     detected:       int = 0
     undetected:     int = 0
     redundant:      int = 0
+    untestable:     int = 0
 
     @property
     def coverage(self) -> float:
+        """FAULT coverage = detected / total faults."""
         if self.total == 0:
             return 0.0
         return round(self.detected / self.total * 100, 2)
+
+    @property
+    def test_coverage(self) -> float:
+        """TEST coverage = detected / (total - proven untestable).
+
+        Industry-standard metric: untestable (redundant) faults can never
+        be detected by any pattern, so they are excluded from the
+        denominator. Only faults with a deterministic untestability PROOF
+        count as untestable."""
+        testable = self.total - self.untestable
+        if testable <= 0:
+            return 0.0
+        return round(self.detected / testable * 100, 2)
 
     def update_stats(self):
         self.total      = len(self.faults)
         self.detected   = sum(1 for f in self.faults if f.detected)
         self.undetected = self.total - self.detected
+        self.untestable = sum(1 for f in self.faults
+                              if f.untestable and not f.detected)
+        self.redundant  = self.untestable   # legacy alias used by reports
 
     def get_undetected(self) -> List[Fault]:
         return [f for f in self.faults if not f.detected]

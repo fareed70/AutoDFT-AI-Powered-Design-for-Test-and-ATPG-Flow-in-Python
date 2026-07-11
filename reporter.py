@@ -57,7 +57,7 @@ def print_terminal_report(parse_result: ParseResult,
     print(SEP2)
 
     print(f"  Passed        : {drc_report.pass_count}")
-print(f"  Violations     : {drc_report.fail_count}")
+    print(f"  Violations     : {drc_report.fail_count}")
     status = "CLEAN" if drc_report.clean else f"{drc_report.critical_count} CRITICAL"
     print(f"  Status         : {status}")
 
@@ -68,10 +68,12 @@ print(f"  Violations     : {drc_report.fail_count}")
     print(f"  Total faults   : {fault_list.total}")
     print(f"  After random   : {random_cov:.1f}%")
     print(f"  After D-algo   : {dalgo_cov:.1f}%")
-    print(f"  Final coverage : {fault_list.coverage}%")
+    print(f"  Fault coverage : {fault_list.coverage}%   (detected / total)")
+    print(f"  Test coverage  : {fault_list.test_coverage}%   "
+          f"(detected / (total - proven untestable))")
     print(f"  Detected       : {fault_list.detected}")
     print(f"  Undetected     : {fault_list.undetected}")
-    print(f"  Redundant      : {fault_list.redundant}")
+    print(f"  Untestable     : {fault_list.untestable}   (proven redundant)")
 
     # Coverage bar
     bar_len = int(fault_list.coverage / 5)
@@ -99,7 +101,9 @@ def generate_html_report(parse_result: ParseResult,
                          ai_analysis: str = "",
                          random_cov: float = 0.0,
                          dalgo_cov: float = 0.0,
-                         output_file: str = "autodft_report.html") -> str:
+                         output_file: str = "autodft_report.html",
+                         trans_fault_list: FaultList = None,
+                         trans_ai_analysis: str = "") -> str:
 
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
 
@@ -136,6 +140,101 @@ def generate_html_report(parse_result: ParseResult,
             <td class="td-pat">{pat}</td>
         </tr>"""
 
+    # ── Transition fault table rows + section (STR / STF) ─────────────────────
+    trans_html = ""
+
+    if trans_fault_list is not None:
+        trans_cov = trans_fault_list.coverage
+
+        trans_cov_color = (
+            '#22c55e' if trans_cov >= 90 else
+            '#f59e0b' if trans_cov >= 75 else
+            '#ef4444'
+        )
+
+        trans_rows = ""
+
+        for i, f in enumerate(trans_fault_list.faults, 1):
+
+            status = "Detected" if f.detected else "Undetected"
+            status_cls = "detected" if f.detected else "undetected"
+
+            pat = (
+                str(f.detecting_pattern)
+                if f.detecting_pattern >= 0
+                else 'clock/reset' if f.detecting_pattern == -2
+                else '-'
+            )
+
+            trans_rows += f"""
+<tr>
+            <td class="td-sl">{i}</td>
+            <td class="td-net">{f.net}</td>
+            <td class="td-type">{f.fault_type}</td>
+            <td><span class="badge {status_cls}">{status}</span></td>
+            <td class="td-pat">{pat}</td>
+        </tr>"""
+
+        # Optional transition AI analysis box
+        trans_ai_html = ""
+        if trans_ai_analysis:
+            trans_ai_lines = trans_ai_analysis.replace('\n', '<br>')
+            trans_ai_html = f"""
+<!-- Transition AI Analysis -->
+<div class="section">
+    <h2>AI Analysis — Transition Faults</h2>
+    <div class="ai-box">{trans_ai_lines}</div>
+</div>"""
+
+        trans_html = f"""
+<!-- Transition Fault Coverage -->
+<div class="section">
+    <h2>Transition Fault Coverage (LOC)</h2>
+
+    <div style="display:flex;gap:40px;align-items:center;margin-bottom:8px">
+        <div style="flex:1">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#888;margin-bottom:3px">
+                <span>Transition Coverage (Launch-On-Capture)</span>
+                <span>{trans_cov:.1f}%</span>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill"
+                     style="width:{trans_cov}%;background:{trans_cov_color}"></div>
+            </div>
+        </div>
+
+        <div style="text-align:center;min-width:120px">
+            <div style="font-size:40px;font-weight:bold;color:{trans_cov_color}">
+                {trans_cov:.1f}%
+            </div>
+            <div style="font-size:11px;color:#888">Transition Coverage</div>
+            <div style="font-size:11px;color:#888">
+                {trans_fault_list.detected}/{trans_fault_list.total} detected
+            </div>
+        </div>
+    </div>
+</div>
+{trans_ai_html}
+
+<!-- Transition Fault List -->
+<div class="section">
+
+    <h2>Transition Fault List ({trans_fault_list.total} faults — STR / STF)</h2>
+
+    <table id="transFaultTable">
+
+        <thead>
+            <tr>
+                <th>SL</th><th>Net</th><th>Type</th>
+                <th>Status</th><th>Pattern</th>
+            </tr>
+        </thead>
+
+        <tbody>{trans_rows}</tbody>
+
+    </table>
+</div>"""
+
     # DRC rows
     drc_rows = ""
 
@@ -144,6 +243,23 @@ def generate_html_report(parse_result: ParseResult,
 
     for v in drc_report.violations:
         drc_rows += f'<tr><td class="fail-icon">✗</td><td>[{v.rule}] {v.message}</td></tr>'
+
+    # Transition coverage summary card (added to top grid when available)
+    trans_card = ""
+
+    if trans_fault_list is not None:
+        tc = trans_fault_list.coverage
+        tc_color = (
+            '#22c55e' if tc >= 90 else
+            '#f59e0b' if tc >= 75 else
+            '#ef4444'
+        )
+        trans_card = f"""
+    <div class="card">
+        <label>Transition Coverage</label>
+        <div class="val" style="color:{tc_color}">{tc:.1f}%</div>
+        <div class="sub">LOC — {trans_fault_list.detected}/{trans_fault_list.total} STR+STF</div>
+    </div>"""
 
     # AI analysis
     ai_html = ""
@@ -362,9 +478,9 @@ td {{
              style="color:{'#22c55e' if drc_report.clean else '#ef4444'}">
             {'CLEAN' if drc_report.clean else 'FAIL'}
         </div>
-</div>
         <div class="sub">{drc_report.pass_count} passed, {drc_report.fail_count} violations</div>
     </div>
+    {trans_card}
 </div>
 
 <!-- Coverage progress -->
@@ -431,7 +547,7 @@ td {{
 <!-- Fault List -->
 <div class="section">
 
-    <h2>Fault List ({fault_list.total} faults)</h2>
+    <h2>Stuck-At Fault List ({fault_list.total} faults)</h2>
 
     <table id="faultTable">
 
@@ -446,6 +562,9 @@ td {{
 
     </table>
 </div>
+
+<!-- Transition Fault Section -->
+{trans_html}
 
 </div>
 

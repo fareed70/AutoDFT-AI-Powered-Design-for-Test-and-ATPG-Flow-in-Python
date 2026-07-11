@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / tool state
+*.swp
+.swp
+.zai/
+
+# Generated run artifacts (regenerate with main.py)
+*.log
+log*
+*_report.html
+*_struct.v
+*_struct_scan.v
+*_scan.v

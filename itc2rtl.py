@@ -182,7 +182,7 @@ def find_clocked_always_ranges(text: str) -> list:
     )
 
     ranges = []
-for hdr in hdr_pat.finditer(text):
+    for hdr in hdr_pat.finditer(text):
         start = hdr.start()
         body_at = hdr.end()
 
@@ -373,7 +373,7 @@ def convert(src: str, dst: str = None) -> str:
         )
 
     # ── Step 5: Parameter substitution ────────────────────────────────────
-text = substitute_params(text, params)
+    text = substitute_params(text, params)
 
     # ── Step 6: Prepend conversion header ─────────────────────────────────
     module_name = re.search(r'\bmodule\s+(\w+)', text)
@@ -433,7 +433,7 @@ text = substitute_params(text, params)
 # ── Entry point ─────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
-if len(sys.argv) < 2:
+    if len(sys.argv) < 2:
         print(__doc__)
         sys.exit(0)
 

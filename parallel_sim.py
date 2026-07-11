@@ -36,7 +36,8 @@ import re
 import os
 import random
 import time
-from collections import defaultdict, deque
+from collections import defaultdict, deque, ChainMap
+from heapq import heappush, heappop
 from typing import Dict, List, Tuple, Set, Optional
 from multiprocessing import Pool, cpu_count
 
@@ -99,7 +100,7 @@ class BPConverter:
         return expr
 
     def _nets(self, expr: str) -> str:
-        """
+        r"""
         Replace Verilog net names with their Python equivalents.
 
         O(M) per expression — extracts names FROM the expression instead of
@@ -328,7 +329,7 @@ One gate evaluation → 64 patterns evaluated in one Python operation.
 
             self._assign_codes.append((lhs, py_lhs, code))
 
-        self.ff_codes: List[Tuple[str, str, object]] = []
+        self._ff_codes: List[Tuple[str, str, object]] = []
 
         for ff in pr.flip_flops:
             py_out = self.v2p.get(ff.output, _to_py_name(ff.output))
@@ -371,12 +372,98 @@ One gate evaluation → 64 patterns evaluated in one Python operation.
         self._assign_idx = {a.lhs: i for i, (a.lhs, _, _) in enumerate(self._assign_codes)}
         self._ff_idx     = {ff_out: i for i, (ff_out, _, _) in enumerate(self._ff_codes)}
 
+        # Topological rank of every assign (Kahn's algorithm).
+        # Cone re-simulation evaluates assigns in this order, so a single
+        # pass propagates a fault effect exactly — independent of the BFS
+        # discovery order of the cone.
+        n_asgn = len(self._assign_codes)
+        producer = {py_lhs: i for i, (_, py_lhs, _) in enumerate(self._assign_codes)}
+
+        indeg = [0] * n_asgn
+        consumers: Dict[int, List[int]] = defaultdict(list)
+
+        for i, (_, _, code) in enumerate(self._assign_codes):
+            try:
+                names = code.co_names
+            except Exception:
+                names = ()
+
+            for nm in names:
+                j = producer.get(nm)
+
+                if j is not None and j != i:
+                    consumers[j].append(i)
+                    indeg[i] += 1
+
+        self._topo_rank = [0] * n_asgn
+
+        queue = deque(i for i in range(n_asgn) if indeg[i] == 0)
+        rank = 0
+
+        while queue:
+            i = queue.popleft()
+            self._topo_rank[i] = rank
+            rank += 1
+
+            for j in consumers[i]:
+                indeg[j] -= 1
+
+                if indeg[j] == 0:
+                    queue.append(j)
+
+        # Combinational loops (should not exist in a scan netlist): rank the
+        # remaining assigns after all acyclic ones, keeping original order
+        if rank < n_asgn:
+            for i in range(n_asgn):
+                if indeg[i] > 0:
+                    self._topo_rank[i] = rank
+                    rank += 1
+
+        # Reorder the compiled assigns into topological order. A single
+        # evaluation pass then converges the combinational logic EXACTLY,
+        # independent of the statement order in the netlist file — this is
+        # required for a correct good-machine reference state.
+        order = sorted(range(n_asgn), key=self._topo_rank.__getitem__)
+        self._assign_codes = [self._assign_codes[i] for i in order]
+        self._topo_rank = list(range(n_asgn))
+
+        # Rebuild the LHS index after reordering
+        self._assign_idx = {
+            a_lhs: i for i, (a_lhs, _, _) in enumerate(self._assign_codes)
+        }
+
+        # Event-driven fault propagation structures:
+        #   net py-name → assign indices that read it
+        #   net py-name → FF indices whose D-expression reads it
+        #   set of PO py-names (direct observation points)
+        self._net_consumers: Dict[str, List[int]] = defaultdict(list)
+
+        for i, (_, _, code) in enumerate(self._assign_codes):
+            try:
+                for nm in code.co_names:
+                    self._net_consumers[nm].append(i)
+            except Exception:
+                pass
+
+        self._net_ff_consumers: Dict[str, List[int]] = defaultdict(list)
+
+        for i, (_, _, code) in enumerate(self._ff_codes):
+            try:
+                for nm in code.co_names:
+                    self._net_ff_consumers[nm].append(i)
+            except Exception:
+                pass
+
+        self._po_pyset: Set[str] = {
+            self.v2p[n] for n in self._output_nets if n in self.v2p
+        }
+
         print(f"  [BitParallelSim] Compiled {len(self._assign_codes)} assigns"
               f" + {len(self._ff_codes)} FFs (bit-parallel mode)")
 
     # ── Namespace ─────────────────────────────────────────────────────────────
 
-    def reset_ns(self) -> Dict[str, int]:
+    def _reset_ns(self) -> Dict[str, int]:
         """Create fresh namespace with all nets = 0 (across all 64 patterns)."""
         return {pn: 0 for pn in self.v2p.values()}
 
@@ -396,7 +483,7 @@ One gate evaluation → 64 patterns evaluated in one Python operation.
             pn = self.v2p.get(name)
 
             if not pn:
-continue
+                continue
 
             bitvec = 0
 
@@ -463,7 +550,7 @@ continue
 
         for _, py_out, code in self._ff_codes:
             try:
-next_ns[py_out] = eval(code, {"__builtins__": {}}, ns) & MASK64
+                next_ns[py_out] = eval(code, {"__builtins__": {}}, ns) & MASK64
             except Exception:
                 next_ns[py_out] = 0
 
@@ -521,7 +608,7 @@ next_ns[py_out] = eval(code, {"__builtins__": {}}, ns) & MASK64
             visited.add(net)
 
             if net in self._ff_out_set or net in self._output_nets:
-observ.add(net)
+                observ.add(net)
 
             for dn in self._fanout.get(net, []):
                 if dn not in visited:
@@ -529,8 +616,8 @@ observ.add(net)
                     if dn in self._assign_idx:
                         idx = self._assign_idx[dn]
 
-                        if idx not in asgn_idxs:
-                            asgn_idxs.append(idx)
+                        if idx not in assign_idxs:
+                            assign_idxs.append(idx)
 
                     if dn in self._ff_idx:
                         idx = self._ff_idx[dn]
@@ -542,7 +629,14 @@ observ.add(net)
 
                     queue.append(dn)
 
-        result = (asgn_idxs, ff_idxs, observ)
+        # Topological order → one evaluation pass propagates the fault
+        # effect through the whole cone exactly
+        try:
+            assign_idxs.sort(key=self._topo_rank.__getitem__)
+        except Exception:
+            pass
+
+        result = (assign_idxs, ff_idxs, observ)
         self._cone_cache[fault_net] = result
 
         return result
@@ -574,19 +668,31 @@ observ.add(net)
 
         return dict(ns)
 
-    CONE_SIM_LIMIT = 300   # if cone > this many assigns, use fast observability check
-
     def detect_fault_precapture(self, fault_net: str, fault_type: str,
                                 precap_ns: Dict[str, int],
                                 active_mask: int,
                                 observable_set: Set[str]) -> int:
         """
-        Fault detection in pre-capture state.
-For small cones  (≤ CONE_SIM_LIMIT assigns): full cone simulation
-        For large cones  (> CONE_SIM_LIMIT assigns): fast observability check
+        TRUE fault simulation in pre-capture state (all cone sizes).
 
-        Uses active_mask to check ALL patterns in batch simultaneously
-        (not just one bit position) → much higher detection rate.
+        1. ACTIVATION  : good value at the fault net differs from stuck value
+        2. PROPAGATION : inject the stuck value, re-simulate the fanout cone
+                         (topological order → one exact pass), then compare
+                         good vs faulty machine at every observation point:
+                           - primary outputs (measured before the clock)
+                           - FF capture values, i.e. good D-input vs faulty
+                             D-input (captured on the clock edge and read
+                             out via scan shift)
+
+        A fault counts as detected ONLY in patterns where a real difference
+        reaches an observation point. Uses active_mask to check ALL patterns
+        in the batch simultaneously.
+
+        EVENT-DRIVEN: only gates whose inputs actually changed are
+        re-evaluated (in topological order via a rank-keyed heap), so
+        propagation stops as soon as the fault effect dies out — the cost
+        per fault is proportional to the real difference region, not the
+        full fanout cone.
         """
 
         pn = self.v2p.get(fault_net)
@@ -606,55 +712,93 @@ For small cones  (≤ CONE_SIM_LIMIT assigns): full cone simulation
         if not activatable:
             return 0
 
-        # Get cone (lazy BFS, cached after first computation)
-        asgn_idxs, ff_idxs, observ = self._get_cone(fault_net)
-
-        if not observ:
-            return 0
-
-        # Fast path for large cones: observability check only
-        if len(asgn_idxs) > self.CONE_SIM_LIMIT:
-            if fault_net in observable_set:
-                return activatable    # activatable + observable = detected
-            return 0
-
-        # Full cone simulation for small cones
-        faulty_ns = dict(precap_ns)
-        faulty_ns[pn] = fault_val    # inject stuck value across all patterns
-
-        for idx in asgn_idxs:
-            _, py_lhs, code = self._assign_codes[idx]
-
-            try:
-                faulty_ns[py_lhs] = eval(
-                    code, {"__builtins__": {}}, faulty_ns
-                ) & MASK64
-            except Exception:
-                faulty_ns[py_lhs] = 0
-
-        for idx in ff_idxs:
-            _, py_out, code = self._ff_codes[idx]
-
-            try:
-                faulty_ns[py_out] = eval(
-                    code, {"__builtins__": {}}, faulty_ns
-                ) & MASK64
-            except Exception:
-faulty_ns[py_out] = 0
+        # Fault directly on a primary output: activation IS observation
+        if pn in self._po_pyset:
+            return activatable
 
         detected = 0
 
-        for vnet in observ:
-            op = self.v2p.get(vnet)
+        # Inject the fault in place (original values saved and restored —
+        # avoids copying the full namespace for every fault)
+        saved = {pn: good_val}
+        precap_ns[pn] = fault_val
 
-            if op:
-                detected |= (
-                    precap_ns.get(op, 0) ^
-                    faulty_ns.get(op, 0)
-                ) & active_mask
+        # Seed the event queue with the consumers of the fault net
+        heap = []
+        in_heap = set()
 
-                if detected == active_mask:
-                    break
+        for j in self._net_consumers.get(pn, ()):
+            heappush(heap, (self._topo_rank[j], j))
+            in_heap.add(j)
+
+        affected_ffs = set(self._net_ff_consumers.get(pn, ()))
+
+        try:
+            while heap:
+                _, i = heappop(heap)
+                _, py_lhs, code = self._assign_codes[i]
+
+                if py_lhs == pn:
+                    continue   # never overwrite the injected fault value
+
+                old = precap_ns.get(py_lhs, 0)
+
+                try:
+                    new = eval(code, {"__builtins__": {}}, precap_ns) & MASK64
+                except Exception:
+                    new = 0
+
+                if new == old:
+                    continue   # fault effect masked here — no event
+
+                if py_lhs not in saved:
+                    saved[py_lhs] = old
+
+                precap_ns[py_lhs] = new
+
+                # Difference reached a primary output → detected
+                if py_lhs in self._po_pyset:
+                    detected |= (old ^ new) & activatable
+
+                    if detected == activatable:
+                        return detected   # finally-block restores state
+
+                # Schedule downstream gates and note affected FFs
+                for j in self._net_consumers.get(py_lhs, ()):
+                    if j not in in_heap:
+                        in_heap.add(j)
+                        heappush(heap, (self._topo_rank[j], j))
+
+                for f in self._net_ff_consumers.get(py_lhs, ()):
+                    affected_ffs.add(f)
+
+            # FF capture compare: good D-input vs faulty D-input. Captured
+            # on the clock edge and read out via scan shift — comparing
+            # against the good-machine CAPTURE value (not the scan-loaded
+            # state) is what makes the detection real. good_view shadows
+            # the changed nets with their saved good values.
+            if detected != activatable and affected_ffs:
+                good_view = ChainMap(saved, precap_ns)
+
+                for f in affected_ffs:
+                    _, py_out, code = self._ff_codes[f]
+
+                    try:
+                        fcap = eval(code, {"__builtins__": {}}, precap_ns) & MASK64
+                    except Exception:
+                        fcap = 0
+
+                    try:
+                        gcap = eval(code, {"__builtins__": {}}, good_view) & MASK64
+                    except Exception:
+                        gcap = 0
+
+                    detected |= (gcap ^ fcap) & activatable
+
+                    if detected == activatable:
+                        break
+        finally:
+            precap_ns.update(saved)   # restore good-machine values
 
         return detected
 
@@ -663,13 +807,17 @@ faulty_ns[py_out] = 0
                           active_mask: int,
                           observable_set: Set[str]) -> int:
         """
-        Fast fault detection using pre-computed observability.
+        APPROXIMATE fault detection (activation + structural observability).
+
+        NOTE: This does NOT verify propagation of the fault effect and can
+        overestimate coverage (e.g. counts redundant faults as detected).
+        No longer used by Phase 1 — kept for reference/benchmarking only.
+        Use detect_fault_precapture for true fault simulation.
 
         Two conditions for detection (bit-parallel, all 64 patterns at once):
             1. ACTIVATION : good circuit value ≠ stuck value in some patterns
             2. OBSERVABILITY: fault net reaches any FF output or PO (pre-computed)
 
-        No per-fault BFS or cone re-simulation needed → extremely fast.
         Returns bit mask of detecting patterns.
         """
 
@@ -698,7 +846,8 @@ faulty_ns[py_out] = 0
         return activatable
 # ── Pre-compute observability (done once before workers start) ───────────────
 
-def precompute_observability(parse_result: ParseResult) -> Set"""
+def precompute_observability(parse_result: ParseResult) -> Set[str]:
+    """
     BFS backward from all observable nets (FF outputs + Primary Outputs).
     Returns set of ALL nets that can affect any observable output.
 
@@ -763,7 +912,8 @@ def precompute_observability(parse_result: ParseResult) -> Set"""
 
 # ── Worker function (runs in separate process) ──────────────────────────────
 
-def _worker(args: tuple) -> Set"""
+def _worker(args: tuple) -> Set[str]:
+    """
     Worker process: simulates one batch of 64 patterns and checks all faults.
     Runs independently in its own CPU core.
 
@@ -796,12 +946,17 @@ def _worker(args: tuple) -> Set"""
 
     detected = set()
 
-    # Check each fault: activation (bitwise) + observability (dict lookup)
-    # No per-fault BFS or cone re-simulation → extremely fast
+    # TRUE fault simulation per fault: activation check (bitwise), then
+    # inject the fault, re-simulate its fanout cone and require the fault
+    # effect to actually reach a PO or FF capture value. A fault is only
+    # counted when a generated pattern genuinely detects it.
     for fault_idx, (fault_net, fault_type) in enumerate(fault_list_data):
-        det_mask = sim.detect_fault_fast(
-fault_net, fault_type, good_ns, active_mask, observable_set
-        )
+        try:
+            det_mask = sim.detect_fault_precapture(
+                fault_net, fault_type, good_ns, active_mask, observable_set
+            )
+        except Exception:
+            det_mask = 0
 
         if det_mask:
             detected.add(fault_idx)
@@ -859,8 +1014,10 @@ def _parse_gate(rhs: str) -> Tuple[str, List[str]]:
         return 'AND', nets
     if '|' in rhs:
         return 'OR', nets
-if '^' in rhs:
+
+    if '^' in rhs:
         return 'XOR', nets
+
     if len(nets) == 1:
         return 'BUF', nets
 
@@ -976,7 +1133,7 @@ Gate input requirements:
                     required[v] = 0
                     queue.append(v)
             else:
-required[vin[0]] = 1
+                required[vin[0]] = 1
                 queue.append(vin[0])
 
         elif gate_type == 'NAND':
@@ -1038,7 +1195,7 @@ def run_targeted_atpg(parse_result: ParseResult,
 
     print(f"\n  Targeted ATPG – {len(undetected)} faults")
     print(f"  Compiling circuit simulator ONCE for all targeted batches ...")
-sim = BitParallelSim(parse_result)
+    sim = BitParallelSim(parse_result)
 
     # ── Pre-build justify model ONCE — eliminates O(N_faults × N_gates) rebuild ─
     # For b19: 35,734 faults × 224,624 assigns = 8 billion ops if rebuilt per fault
@@ -1065,20 +1222,27 @@ sim = BitParallelSim(parse_result)
     # Using 30 passes on 224K-gate circuits = 15× slower with no accuracy gain
     sim_passes = 2
 
-    n_batches = (len(undetected) + BATCH_SIZE - 1) // BATCH_SIZE
+    # MULTIFILL: each undetected fault gets FILLS_PER_FAULT patterns in the
+    # batch — all justify the fault's activation, but the unspecified
+    # PIs/FFs are filled with independent random values. Propagation to an
+    # observable depends on those side inputs, so multiple fills = multiple
+    # real chances per fault (single-fill targeting almost never propagates).
+    FILLS_PER_FAULT  = 8
+    faults_per_batch = BATCH_SIZE // FILLS_PER_FAULT
 
-    print(f"  Processing {n_batches} batches of {BATCH_SIZE} patterns each "
-          f"(sim_passes={sim_passes}) ...")
+    n_batches = (len(undetected) + faults_per_batch - 1) // faults_per_batch
+
+    print(f"  Processing {n_batches} batches — {faults_per_batch} faults × "
+          f"{FILLS_PER_FAULT} random fills each (sim_passes={sim_passes}) ...")
 
     start = time.time()
     newly = 0
 
     for batch_idx in range(n_batches):
-        b_start = batch_idx * BATCH_SIZE
-        b_end   = min(b_start + BATCH_SIZE, len(undetected))
+        b_start = batch_idx * faults_per_batch
+        b_end   = min(b_start + faults_per_batch, len(undetected))
 
         batch_faults = undetected[b_start:b_end]
-        n = len(batch_faults)
 
         batch_pis = []
         batch_ffs = []
@@ -1095,22 +1259,26 @@ sim = BitParallelSim(parse_result)
             except Exception:
                 pi_needed, ff_needed = {}, {}
 
-            pi = {}
-for name, port in input_ports.items():
-                if name in clocks:
-                    pi[name] = 0
-                elif name in resets:
-                    pi[name] = 1
-                elif name in pi_needed:
-                    pi[name] = pi_needed[name]
-                else:
-                    pi[name] = random.randint(0, (1 << port.width) - 1)
+            for _ in range(FILLS_PER_FAULT):
+                pi = {}
+                for name, port in input_ports.items():
+                    if name in clocks:
+                        pi[name] = 0
+                    elif name in resets:
+                        pi[name] = 1
+                    elif name in pi_needed:
+                        pi[name] = pi_needed[name]
+                    else:
+                        pi[name] = random.randint(0, (1 << port.width) - 1)
 
-            ff = {ff_obj.output: ff_needed.get(ff_obj.output, random.randint(0, 1))
-                  for ff_obj in ff_objs}
+                ff = {ff_obj.output: ff_needed.get(ff_obj.output,
+                                                   random.randint(0, 1))
+                      for ff_obj in ff_objs}
 
-            batch_pis.append(pi)
-            batch_ffs.append(ff)
+                batch_pis.append(pi)
+                batch_ffs.append(ff)
+
+        n = len(batch_pis)
 
         # 2 passes: sufficient for gate-level topological circuits
         precap_ns = sim.simulate_precapture(
@@ -1120,9 +1288,9 @@ for name, port in input_ports.items():
 
         active_mask = (1 << n) - 1
 
-        # Check each fault against ALL n patterns simultaneously
-        # (pre-capture simulation preserves targeted FF scan state)
-        for bit_idx, fault in enumerate(batch_faults):
+        # Check each fault against ALL patterns in the batch — its own
+        # justified fills plus every other fault's patterns (free extra shots)
+        for pos, fault in enumerate(batch_faults):
             det = sim.detect_fault_precapture(
                 fault.net, fault.fault_type,
                 precap_ns, active_mask, observable_set
@@ -1131,10 +1299,11 @@ for name, port in input_ports.items():
             if det:
                 fault.detected = True
                 fault.detection_method = (
-                    f"D-algo Step C: fault-directed pre-capture simulation "
-                    f"(backward justification batch {batch_idx+1} bit {bit_idx})"
+                    f"Targeted ATPG: activation justified, detection "
+                    f"simulation-verified (batch {batch_idx+1}, "
+                    f"{FILLS_PER_FAULT} random fills)"
                 )
-                fault.detecting_pattern = b_start + bit_idx
+                fault.detecting_pattern = b_start + pos
                 newly += 1
 
         # Progress every 50 batches
@@ -1210,20 +1379,6 @@ fault_list: FaultList,
             for ff in parse_result.flip_flops
         }
 
-    all_pis = [random_pi() for _ in range(num_patterns)]
-    all_ffs = [random_ff() for _ in range(num_patterns)]
-
-    # Split into batches of BATCH_SIZE (64)
-    batches = []
-
-    for start in range(0, num_patterns, BATCH_SIZE):
-        end = min(start + BATCH_SIZE, num_patterns)
-
-        batches.append((all_pis[start:end], all_ffs[start:end]))
-print(f"  Batches     : {len(batches)} × {BATCH_SIZE} patterns each")
-    print(f"  Theoretical speedup: {BATCH_SIZE} × {n_cores} = "
-          f"{BATCH_SIZE * n_cores}x vs sequential\n")
-
     # Prepare fault data for workers (serializable)
     fault_data = [(f.net, f.fault_type) for f in fault_list.faults]
 
@@ -1236,32 +1391,76 @@ print(f"  Batches     : {len(batches)} × {BATCH_SIZE} patterns each")
     print(f"  Observable nets: {len(observable_set)} "
           f"(computed in {time.time()-obs_start:.2f}s)")
 
-    # Build worker arguments — include observable_set for fast fault checking
-    worker_args = [
-        (parse_result, batch_pis, batch_ffs,
-         fault_data, observable_set, i)
-        for i, (batch_pis, batch_ffs) in enumerate(batches)
-    ]
+    # ── ADAPTIVE WAVES: keep simulating fresh random patterns until a wave
+    # detects nothing new (or the pattern budget is exhausted). Later waves
+    # only check the still-undetected faults, so they get cheaper as
+    # coverage rises.
+    MAX_PATTERNS = max(num_patterns, 4096)
+    wave_size    = max(BATCH_SIZE * n_cores, 256)
 
-    # Run batches in parallel across CPU cores
+    remaining_idx        = list(range(len(fault_data)))
+    all_detected_indices = set()
+    patterns_done        = 0
+    wave_num             = 0
+
     start_time = time.time()
 
-    print(f"  Launching {len(batches)} batches across {n_cores} cores ...")
+    while remaining_idx and patterns_done < MAX_PATTERNS:
+        wave_num += 1
 
-    if n_cores > 1 and len(batches) > 1:
-        with Pool(processes=n_cores) as pool:
-            results = pool.map(_worker, worker_args)
-    else:
-        # Single core fallback
-        results = [_worker(args) for args in worker_args]
+        n_pats = num_patterns if wave_num == 1 else \
+                 min(wave_size, MAX_PATTERNS - patterns_done)
 
+        all_pis = [random_pi() for _ in range(n_pats)]
+        all_ffs = [random_ff() for _ in range(n_pats)]
+
+        batches = []
+
+        for b_start in range(0, n_pats, BATCH_SIZE):
+            b_end = min(b_start + BATCH_SIZE, n_pats)
+            batches.append((all_pis[b_start:b_end], all_ffs[b_start:b_end]))
+
+        # Only still-undetected faults are checked in this wave
+        sub_fault_data = [fault_data[i] for i in remaining_idx]
+
+        worker_args = [
+            (parse_result, batch_pis, batch_ffs,
+             sub_fault_data, observable_set, i)
+            for i, (batch_pis, batch_ffs) in enumerate(batches)
+        ]
+
+        if wave_num == 1:
+            print(f"  Launching {len(batches)} batches across {n_cores} cores ...")
+
+        if n_cores > 1 and len(batches) > 1:
+            with Pool(processes=n_cores) as pool:
+                results = pool.map(_worker, worker_args)
+        else:
+            # Single core fallback
+            results = [_worker(args) for args in worker_args]
+
+        # Union detected subset indices, map back to global fault indices
+        wave_local = set()
+
+        for detected_set in results:
+            wave_local |= detected_set
+
+        wave_detected = {remaining_idx[j] for j in wave_local}
+
+        all_detected_indices |= wave_detected
+        remaining_idx = [i for i in remaining_idx if i not in wave_detected]
+        patterns_done += n_pats
+
+        print(f"  Wave {wave_num}: {n_pats} patterns → "
+              f"+{len(wave_detected)} faults "
+              f"({len(remaining_idx)} still undetected, "
+              f"{patterns_done} patterns total)")
+
+        if not wave_detected:
+            break   # random patterns saturated
+
+    num_patterns = patterns_done
     elapsed = time.time() - start_time
-
-    # Union all detected fault indices from all batches
-    all_detected_indices = set()
-
-    for detected_set in results:
-        all_detected_indices |= detected_set
 
     # Update fault list
     print(f"\n  Merging results from all cores ...")

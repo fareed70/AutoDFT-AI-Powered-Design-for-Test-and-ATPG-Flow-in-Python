@@ -58,7 +58,7 @@ def load_genie_env() -> bool:
     )
 
     os.environ["ANTHROPIC_DEFAULT_SONNET_MODEL"] = MODEL
-return True
+    return True
 
 
 # ── Fault Categorization (computed by ATPG, not by LLM) ─────────────────────
@@ -123,7 +123,7 @@ def categorize_faults(fault_list: FaultList) -> Dict[str, List[Fault]]:
 
 
 def format_fault_sample(faults: List[Fault], n: int = 8) -> str:
-"""Return a compact sample of fault net names for the LLM."""
+    """Return a compact sample of fault net names for the LLM."""
     sample = faults[:n]
     names = [f"{f.net}/{f.fault_type}" for f in sample]
     suffix = f"... ({len(faults) - n} more)" if len(faults) > n else ""
@@ -157,7 +157,10 @@ class AIAnalyzer:
                     print("  [AI] Using ANTHROPIC_API_KEY")
                 else:
                     print(
-                        "  [AI] Genie credentials not found — AI analysis skipped"
+                        "  [AI] API credentials not found — AI analysis skipped"
+                    )
+                    print(
+                        "       To enable: export ANTHROPIC_API_KEY='your-api-key'"
                     )
 
         except ImportError:
@@ -171,9 +174,9 @@ class AIAnalyzer:
     ) -> str:
 
         if not self.available:
-            return self.fallback_analysis(fault_list)
+            return self._fallback_analysis(fault_list)
 
-        prompt = self.build_grounded_prompt(
+        prompt = self._build_grounded_prompt(
             parse_result,
             fault_list,
             drc_report
@@ -202,13 +205,17 @@ class AIAnalyzer:
                     MODEL
                 ),
                 max_tokens=1800,
-messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": prompt}],
             )
 
             return message.content[0].text
 
         except Exception as e:
-            return f"AI analysis failed: {e}\n\n{self.fallback_analysis(fault_list)}"
+            error_msg = str(e)
+            if "authentication_error" in error_msg or "401" in error_msg:
+                return f"[AI] Authentication failed (invalid API key)\n\n{self._fallback_analysis(fault_list)}"
+            else:
+                return f"[AI] Analysis failed: {e}\n\n{self._fallback_analysis(fault_list)}"
 
     def _build_grounded_prompt(
         self,
@@ -375,7 +382,7 @@ Do NOT speculate about circuit functionality you cannot see.
             lines.append("\nAssessment: Excellent coverage — production-ready quality.")
 
         elif fl.coverage >= 95:
-lines.append("\nAssessment: Good coverage — consider test points for remaining faults.")
+            lines.append("\nAssessment: Good coverage — consider test points for remaining faults.")
 
         elif fl.coverage >= 90:
             lines.append("\nAssessment: Acceptable — investigate justification conflicts.")

@@ -134,7 +134,8 @@ class Circuit:
         self.observable = set()         # scan FF D-inputs + POs
 
         self._build()
-def _build(self):
+
+    def _build(self):
         pr = self.pr
 
         # Primary inputs
@@ -482,28 +483,28 @@ def _gate_input_reqs(
     """
 
     if gtype == 'NOT' or gtype == 'INV':
-        return {inputs1 - output_val}
+        return {inputs[0]: 1 - output_val}
 
     if gtype == 'BUF':
-        return {inputsoutput_val}
+        return {inputs[0]: output_val}
 
     if gtype == 'AND':
         if output_val == 1:
             return {inp: 1 for inp in inputs}    # all must be 1
         else:
-            return {inputs0}               # first input = 0
+            return {inputs[0]: 0}               # first input = 0
 
     if gtype == 'NAND':
         if output_val == 0:
             return {inp: 1 for inp in inputs}    # all must be 1
         else:
-            return {inputs0}               # first input = 0
+            return {inputs[0]: 0}               # first input = 0
 
     if gtype == 'OR':
         if output_val == 0:
             return {inp: 0 for inp in inputs}    # all must be 0
         else:
-            return {inputs1}               # first input = 1
+            return {inputs[0]: 1}               # first input = 1
 
     if gtype == 'NOR':
         if output_val == 1:

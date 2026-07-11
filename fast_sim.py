@@ -49,7 +49,7 @@ class VerilogToPython:
 
         try:
             if expr.startswith('{') and expr.endswith('}'):
-return self._convert_concat(expr[1:-1])
+                return self._convert_concat(expr[1:-1])
 
             if '?' in expr and ':' in expr:
                 return self._convert_ternary(expr)
@@ -115,7 +115,7 @@ return self._convert_concat(expr[1:-1])
         cond = self.convert(expr[:q].strip())
         a    = self.convert(expr[q+1:c].strip())
         b    = self.convert(expr[c+1:].strip())
-return f'(({a}) if ({cond}) else ({b}))'
+        return f'(({a}) if ({cond}) else ({b}))'
 
     def _convert_concat(self, inner: str) -> str:
         parts = self._split_top(inner)
@@ -133,7 +133,8 @@ return f'(({a}) if ({cond}) else ({b}))'
 
         return result or '0'
 
-    def _split_top(self, s: str) -> Listparts, depth, start = [], 0, 0
+    def _split_top(self, s: str) -> list:
+        parts, depth, start = [], 0, 0
 
         for i, ch in enumerate(s):
             if ch in '({': depth += 1
@@ -170,7 +171,7 @@ class FastCircuitSim:
 
         # 1. Collect all net names (Verilog)
         all_vnames: Set[str] = set()
-for name, net in pr.nets.items():
+        for name, net in pr.nets.items():
             all_vnames.add(name)
             all_vnames.update(net.bit_names())
 
@@ -233,7 +234,7 @@ for name, net in pr.nets.items():
                     self._fanout[r].append(a.lhs)
 
             # Also bit-level
-lhs_base = a.lhs.split('[')[0]
+            lhs_base = a.lhs.split('[')[0]
             net = pr.nets.get(lhs_base)
 
             if net and net.width > 1:
@@ -290,7 +291,7 @@ lhs_base = a.lhs.split('[')[0]
         else:
             print(f"\n  (Skipping per-expression listing for large circuit with {n_assigns} assigns)")
             print(f"  First 5 assigns:")
-for vname, py_lhs, code in self._assign_codes[:5]:
+            for vname, py_lhs, code in self._assign_codes[:5]:
                 print(f"     {vname:<25} → compiled to Python bytecode")
             print(f"     ... ({n_assigns - 5} more)")
 
@@ -346,7 +347,7 @@ for vname, py_lhs, code in self._assign_codes[:5]:
 
     def _eval_assigns(self):
         for vname, py_lhs, code in self._assign_codes:
-try:
+            try:
                 val = eval(code, {"__builtins__": {}}, self.ns)
                 self.ns[py_lhs] = int(val) if val is not None else 0
             except Exception:
@@ -401,7 +402,7 @@ try:
                 continue
 
             visited.add(vnet)
-if vnet in self._po_vnames:
+            if vnet in self._po_vnames:
                 observ.add(vnet)
 
             if vnet in self._ff_out_vnames:

@@ -92,7 +92,10 @@ def simulate_loc(sim: BitParallelSim,
         v2_comb : dict — combinational state AFTER the launch clock
                   (used to check if transition completed in good circuit)
     """
-    n_passes = min(30, max(2, len(sim._assign_codes) // 1000 + 2))
+    # Assigns are topologically ordered (BitParallelSim._build), so ONE pass
+    # converges the combinational logic exactly; the second pass is a guard
+    # for any combinational loops.
+    n_passes = 2
 # ── Cycle 1a: Load V1 scan state + PIs, evaluate combinational ───────────
     ns = sim._reset_ns()
     sim._load_ff_batch(ns, batch_ffs, n)
@@ -167,11 +170,21 @@ def detect_transition_fault(sim: BitParallelSim,
     if not detectable:
         return 0
 
-    # Observability: fault effect must reach scan FF or PO
-    if fault_net not in observable_set:
-        return 0
+    # TRUE propagation check in Cycle 2: the faulty circuit holds the OLD
+    # value (init_val) at the fault net while the good circuit shows new_val.
+    # Inject that stuck value into the V2 state and require the difference
+    # to actually reach a PO or FF capture value (event-driven fault
+    # simulation — same engine as stuck-at ATPG).
+    #   STR faulty V2 = 0 while good V2 = 1  → behaves as SA0 in cycle 2
+    #   STF faulty V2 = 1 while good V2 = 0  → behaves as SA1 in cycle 2
+    stuck = 'SA0' if fault_type == 'STR' else 'SA1'
 
-    return detectable
+    try:
+        return sim.detect_fault_precapture(
+            fault_net, stuck, v2_comb, detectable, observable_set
+        )
+    except Exception:
+        return 0
 
 
 # ── V1 Pattern Generation (Targeted) ──────────────────────────────────────────
@@ -340,56 +353,82 @@ def run_random_loc(sim: BitParallelSim,
     def random_ff():
         return {ff.output: random.randint(0, 1) for ff in parse_result.flip_flops}
 
-    all_pis = [random_pi() for _ in range(num_patterns)]
-    all_ffs = [random_ff() for _ in range(num_patterns)]
-
     fault_data = [(f.net, f.fault_type) for f in fault_list.faults]
 
     # detecting_info: fault_idx → (pattern_num, pi_dict, ff_dict,
     #                              v1_fault_val, v2_fault_val)
     detecting_info: Dict[int, tuple] = {}
 
-    # ── Process batches ───────────────────────────────────────────────────────
-    for batch_start in range(0, num_patterns, BATCH_SIZE):
-        batch_end   = min(batch_start + BATCH_SIZE, num_patterns)
-        n           = batch_end - batch_start
-        active_mask = (1 << n) - 1
-        batch_pis = all_pis[batch_start:batch_end]
-        batch_ffs = all_ffs[batch_start:batch_end]
+    # ── ADAPTIVE WAVES: keep simulating fresh random pattern pairs until a
+    # wave detects nothing new (or the budget is exhausted)
+    MAX_PATTERNS  = max(num_patterns, 4096)
+    WAVE_SIZE     = 256
+    patterns_done = 0
+    wave_num      = 0
 
-        v1_comb, v2_comb = simulate_loc(sim, batch_pis, batch_ffs, n)
+    while patterns_done < MAX_PATTERNS:
+        wave_num += 1
 
-        for idx, (fault_net, fault_type) in enumerate(fault_data):
-            if idx in detecting_info:
-                continue
+        n_pats = num_patterns if wave_num == 1 else \
+                 min(WAVE_SIZE, MAX_PATTERNS - patterns_done)
 
-            det = detect_transition_fault(
-                sim, fault_net, fault_type,
-                v1_comb, v2_comb, active_mask, observable_set
-            )
+        all_pis = [random_pi() for _ in range(n_pats)]
+        all_ffs = [random_ff() for _ in range(n_pats)]
 
-            if not det:
-                continue
+        wave_new = 0
 
-            # Find the first pattern bit that detected this fault
-            bit_pos = (det & -det).bit_length() - 1
-            pat_num = batch_start + bit_pos + 1   # 1-indexed
+        # ── Process batches ──────────────────────────────────────────────────
+        for batch_start in range(0, n_pats, BATCH_SIZE):
+            batch_end   = min(batch_start + BATCH_SIZE, n_pats)
+            n           = batch_end - batch_start
+            active_mask = (1 << n) - 1
+            batch_pis = all_pis[batch_start:batch_end]
+            batch_ffs = all_ffs[batch_start:batch_end]
 
-            # Extract scalar values from bit-parallel namespace at bit_pos
-            pn = sim.v2p.get(fault_net)
+            v1_comb, v2_comb = simulate_loc(sim, batch_pis, batch_ffs, n)
 
-            v1_val = (v1_comb.get(pn, 0) >> bit_pos) & 1 if pn else 0
-            v2_val = (v2_comb.get(pn, 0) >> bit_pos) & 1 if pn else 0
+            for idx, (fault_net, fault_type) in enumerate(fault_data):
+                if idx in detecting_info:
+                    continue
 
-            # Extract scalar PI and FF values for this specific pattern
-            pi_scalar = {name: batch_pis[bit_pos].get(name, 0)
-                         for name, port in parse_result.ports.items()
-                         if port.direction == 'input'}
+                det = detect_transition_fault(
+                    sim, fault_net, fault_type,
+                    v1_comb, v2_comb, active_mask, observable_set
+                )
 
-            ff_scalar = {ff.output: batch_ffs[bit_pos].get(ff.output, 0)
-                         for ff in parse_result.flip_flops}
+                if not det:
+                    continue
 
-            detecting_info[idx] = (pat_num, pi_scalar, ff_scalar, v1_val, v2_val)
+                wave_new += 1
+
+                # Find the first pattern bit that detected this fault
+                bit_pos = (det & -det).bit_length() - 1
+                pat_num = patterns_done + batch_start + bit_pos + 1   # 1-indexed
+
+                # Extract scalar values from bit-parallel namespace at bit_pos
+                pn = sim.v2p.get(fault_net)
+
+                v1_val = (v1_comb.get(pn, 0) >> bit_pos) & 1 if pn else 0
+                v2_val = (v2_comb.get(pn, 0) >> bit_pos) & 1 if pn else 0
+
+                # Extract scalar PI and FF values for this specific pattern
+                pi_scalar = {name: batch_pis[bit_pos].get(name, 0)
+                             for name, port in parse_result.ports.items()
+                             if port.direction == 'input'}
+
+                ff_scalar = {ff.output: batch_ffs[bit_pos].get(ff.output, 0)
+                             for ff in parse_result.flip_flops}
+
+                detecting_info[idx] = (pat_num, pi_scalar, ff_scalar,
+                                       v1_val, v2_val)
+
+        patterns_done += n_pats
+
+        print(f"  LOC wave {wave_num}: {n_pats} pattern pairs → "
+              f"+{wave_new} faults ({patterns_done} pairs total)")
+
+        if not wave_new:
+            break   # random pattern pairs saturated
 
     # ── Mark detected and print detail ────────────────────────────────────────
     for idx, info in detecting_info.items():
@@ -544,6 +583,9 @@ Step 5 — Compare at observable
     clocks_set = set(parse_result.clocks)
     resets_set = set(parse_result.resets)
 
+    # ── Steps 1+2 for ALL faults: justify V1 patterns, collect for batching ──
+    pending = []   # (fault, pi_complete, ff_complete)
+
     for fault in undetected:
 
         init_val = 0 if fault.fault_type == 'STR' else 1
@@ -582,121 +624,175 @@ Step 5 — Compare at observable
             print(f"                 Scan in: set {fault.net}={init_val} "
                   f"via scan chain + justification")
 
-        # Build complete pattern
-        pi_complete = {}
+        pending.append((fault, pi_vals, ff_vals))
 
-        for name, port in parse_result.ports.items():
-            if port.direction != 'input':
-                continue
+    # ── Steps 3-5: two-cycle LOC simulation — MULTIFILL batching ─────────────
+    # Each fault gets FILLS_PER_FAULT patterns in the batch: all justify the
+    # fault's V1 initialization, but unspecified PIs/FFs get independent
+    # random values. Whether the launch produces a transition AND whether
+    # the difference propagates depends on those side values, so multiple
+    # fills = multiple real chances per fault. Each fault is then checked
+    # against ALL patterns in its batch (other faults' fills included).
+    FILLS_PER_FAULT  = 8
+    faults_per_chunk = BATCH_SIZE // FILLS_PER_FAULT
 
-            if name in clocks_set:
-                pi_complete[name] = 0
-            elif name in resets_set:
-                pi_complete[name] = 1
-            elif name in pi_vals:
-                pi_complete[name] = pi_vals[name]
-            else:
-                pi_complete[name] = 0
+    for chunk_start in range(0, len(pending), faults_per_chunk):
+        chunk = pending[chunk_start:chunk_start + faults_per_chunk]
 
-        ff_complete = {
-            ff.output: ff_vals.get(ff.output, 0)
-            for ff in parse_result.flip_flops
-        }
+        batch_pis = []
+        batch_ffs = []
 
-        # ── Step 3: Launch — simulate Cycle 1 ────────────────────────────────
-        if verbose:
-            print(f"    Step 3 — Launch (Cycle 1):")
-            print(f"                 Load V1 via scan chain → apply PIs")
-            print(f"                 Evaluate combinational (pre-launch state)")
-            print(f"                 Functional clock fires → FFs capture → LAUNCH")
+        for fault, pi_vals, ff_vals in chunk:
+            for _ in range(FILLS_PER_FAULT):
+                pi_complete = {}
 
-        v1_comb, v2_comb = simulate_loc(sim, [pi_complete], [ff_complete], 1)
+                for name, port in parse_result.ports.items():
+                    if port.direction != 'input':
+                        continue
 
-        # Check V1 initialization: is fault net actually at init_val?
-        pn = sim.v2p.get(fault.net)
+                    if name in clocks_set:
+                        pi_complete[name] = 0
+                    elif name in resets_set:
+                        pi_complete[name] = 1
+                    elif name in pi_vals:
+                        pi_complete[name] = pi_vals[name]
+                    else:
+                        pi_complete[name] = random.randint(
+                            0, (1 << port.width) - 1)
 
-        v1_val = (v1_comb.get(pn, 0)) & 1     # bit 0 = pattern 0 value
+                ff_complete = {
+                    ff.output: ff_vals.get(ff.output, random.randint(0, 1))
+                    for ff in parse_result.flip_flops
+                }
 
-        if verbose:
-            print(f"                 Before launch: {fault.net} = {v1_val} "
-                  f"{'✓ (correct init)' if v1_val == init_val else '✗ (wrong init)'}")
-# ── Step 4: Capture — inspect V2 state ───────────────────────────────
-        v2_val = (v2_comb.get(pn, 0)) & 1
+                batch_pis.append(pi_complete)
+                batch_ffs.append(ff_complete)
 
-        if verbose:
-            print(f"    Step 4 — Capture (Cycle 2):")
-            print(f"                 Evaluate combinational from V1 captured FF state")
-            print(f"                 Good circuit : {fault.net} = {v2_val} "
-                  f"{'← transition completed ✓' if v2_val == new_val else '← transition NOT completed'}")
-            print(f"                 Faulty circuit: {fault.net} = {init_val} "
-                  f"← stayed slow ✗")
+        n           = len(batch_pis)
+        chunk_mask  = (1 << n) - 1
 
-        # ── Step 5: Detect ───────────────────────────────────────────────────
-        active_mask = 1
+        v1_comb, v2_comb = simulate_loc(sim, batch_pis, batch_ffs, n)
 
-        det = detect_transition_fault(
-            sim, fault.net, fault.fault_type,
-            v1_comb, v2_comb, active_mask, obs_set
-        )
+        for pos, (fault, pi_vals, ff_vals) in enumerate(chunk):
 
-        if verbose:
-            print(f"    Step 5 — Detection      :")
+            init_val = 0 if fault.fault_type == 'STR' else 1
+            new_val  = 1 if fault.fault_type == 'STR' else 0
 
-        if det:
-            fault.detected = True
-            fault.detecting_pattern = newly
+            bit = pos * FILLS_PER_FAULT   # first dedicated fill bit
 
-            fault.detection_method = (
-                f"LOC Targeted: V1 justified {fault.net}={init_val} "
-                f"(scan state + PIs), V2 confirmed {init_val}->{new_val} "
-                f"transition at observable"
+            pn = sim.v2p.get(fault.net)
+
+            v1_val = (v1_comb.get(pn, 0) >> bit) & 1
+            v2_val = (v2_comb.get(pn, 0) >> bit) & 1
+
+            if verbose:
+                print(f"\n  Fault [{fault.fault_type}] {fault.net}")
+                print(f"    Step 3 — Launch (Cycle 1):")
+                print(f"                 Load V1 via scan chain → apply PIs")
+                print(f"                 Evaluate combinational (pre-launch state)")
+                print(f"                 Functional clock fires → FFs capture → LAUNCH")
+                print(f"                 Before launch: {fault.net} = {v1_val} "
+                      f"{'✓ (correct init)' if v1_val == init_val else '✗ (wrong init)'}")
+                print(f"    Step 4 — Capture (Cycle 2):")
+                print(f"                 Evaluate combinational from V1 captured FF state")
+                print(f"                 Good circuit : {fault.net} = {v2_val} "
+                      f"{'← transition completed ✓' if v2_val == new_val else '← transition NOT completed'}")
+                print(f"                 Faulty circuit: {fault.net} = {init_val} "
+                      f"← stayed slow ✗")
+
+            # ── Step 5: Detect — all patterns in the chunk (own fills + free
+            # shots from the other faults' fills) ─────────────────────────────
+            det = detect_transition_fault(
+                sim, fault.net, fault.fault_type,
+                v1_comb, v2_comb, chunk_mask, obs_set
             )
 
-            newly += 1
-
             if verbose:
-                print_detected_fault_detail(
-                    fault, newly, "LOC Targeted",
-                    pi_complete, ff_complete,
-                    v1_val, v2_val, parse_result
+                print(f"    Step 5 — Detection      :")
+
+            if det:
+                fault.detected = True
+                fault.detecting_pattern = newly
+
+                fault.detection_method = (
+                    f"LOC Targeted: V1 justified {fault.net}={init_val} "
+                    f"(scan state + PIs), V2 confirmed {init_val}->{new_val} "
+                    f"transition at observable"
                 )
+
+                newly += 1
+
+                # Report the actual detecting pattern's values
+                det_bit = (det & -det).bit_length() - 1
+
+                v1_det = (v1_comb.get(pn, 0) >> det_bit) & 1
+                v2_det = (v2_comb.get(pn, 0) >> det_bit) & 1
+
+                if verbose:
+                    print_detected_fault_detail(
+                        fault, newly, "LOC Targeted",
+                        batch_pis[det_bit], batch_ffs[det_bit],
+                        v1_det, v2_det, parse_result
+                    )
+                else:
+                    print_detected_fault_compact(
+                        fault, newly, "LOC Targeted",
+                        v1_det, v2_det
+                    )
+
             else:
-                print_detected_fault_compact(
-                    fault, newly, "LOC Targeted",
-                    v1_val, v2_val
-                )
+                # Classify the failure across the fault's own fills
+                fills_mask = ((1 << FILLS_PER_FAULT) - 1) << bit
 
-        else:
-            reason = ""
+                v1_bits = v1_comb.get(pn, 0)
+                v2_bits = v2_comb.get(pn, 0)
 
-            if v1_val != init_val:
-                reason = f"V1 init failed: {fault.net}={v1_val} (need {init_val})"
-            elif v2_val != new_val:
-                reason = f"Transition incomplete: V2[{fault.net}]={v2_val} (need {new_val})"
-            else:
-                reason = "Observable check failed — transition not visible at any FF/PO"
+                if fault.fault_type == 'STR':
+                    init_ok  = (~v1_bits) & fills_mask
+                    trans_ok = v2_bits & fills_mask
+                else:
+                    init_ok  = v1_bits & fills_mask
+                    trans_ok = (~v2_bits) & fills_mask
 
-            if verbose:
-                print(f"                 {reason}")
-                print(f"      → NOT VERIFIED — {reason}")
+                if not init_ok:
+                    reason = (f"V1 init failed: {fault.net}={v1_val} "
+                              f"(need {init_val})")
+                elif not (init_ok & trans_ok):
+                    reason = (f"Transition incomplete: V2[{fault.net}]"
+                              f"={v2_val} (need {new_val})")
+                else:
+                    reason = ("Fault effect not propagated — difference "
+                              "masked before any FF/PO")
 
-            fault.redundant_reason = f"LOC: {reason}"
-            not_ver += 1
+                if verbose:
+                    print(f"                 {reason}")
+                    print(f"      → NOT VERIFIED — {reason}")
 
-        # Progress for large circuits
+                fault.redundant_reason = f"LOC: {reason}"
+                not_ver += 1
+
+        # Progress for large circuits — once per batch
         if not verbose:
             done = newly + no_v1 + not_ver
 
-            if done % 500 == 0 or done == len(undetected):
-                elapsed_so_far = time.time() - start_t
-                rate = done / elapsed_so_far if elapsed_so_far > 0 else 1
-                eta  = (len(undetected) - done) / rate
+            elapsed_so_far = time.time() - start_t
+            rate = done / elapsed_so_far if elapsed_so_far > 0 else 1
+            eta  = (len(undetected) - done) / rate
 
-                print(f"  LOC: {done}/{len(undetected)} | "
-                      f"{newly} detected | {elapsed_so_far:.0f}s | ETA {eta:.0f}s")
+            print(f"  LOC: {done}/{len(undetected)} | "
+                  f"{newly} detected | {elapsed_so_far:.0f}s | ETA {eta:.0f}s")
 
     trans_fault_list.update_stats()
     elapsed_t = time.time() - start_t
+
+    # ========================================================================
+    # PHASE 3: SAT-based deterministic LOC ATPG + untestability proofs
+    # ========================================================================
+    from sat_atpg import run_sat_loc
+
+    sat_det, sat_unt, sat_abort = run_sat_loc(
+        parse_result, trans_fault_list, sim, obs_set
+    )
 
     # ── Summary ──────────────────────────────────────────────────────────────
     print(f"\n  {SEP}")
@@ -707,13 +803,19 @@ Step 5 — Compare at observable
     print(f"    STF (Slow-to-Fall)    : {trans_fault_list.total // 2}")
     print()
 
-    print(f"  Phase 1 — Random LOC    : {trans_fault_list.detected - newly} detected")
+    print(f"  Phase 1 — Random LOC    : "
+          f"{trans_fault_list.detected - newly - sat_det} detected")
     print(f"  Phase 2 — Targeted LOC  : {newly} detected")
+    print(f"  Phase 3 — SAT LOC       : {sat_det} detected, "
+          f"{sat_unt} proven untestable, {sat_abort} aborted")
     print(f"  V1 justification fail   : {no_v1}")
     print(f"  Transition not verified : {not_ver}")
     print()
 
-    print(f"  TRANSITION FAULT COVERAGE : {trans_fault_list.coverage:.1f}%")
+    print(f"  TRANSITION FAULT COVERAGE : {trans_fault_list.coverage:.2f}%")
+    print(f"  TRANSITION TEST COVERAGE  : "
+          f"{trans_fault_list.test_coverage:.2f}%  "
+          f"(untestable excluded: {trans_fault_list.untestable})")
     print(f"  Time                      : {elapsed_r + elapsed_t:.1f}s")
     print(SEP)
 

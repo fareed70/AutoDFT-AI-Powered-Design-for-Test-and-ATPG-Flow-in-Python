@@ -73,7 +73,7 @@ from atpg_random import run_random_atpg
 from atpg_dalgo import run_d_algorithm, print_dalgo_report
 from atpg_controller import run_atpg, print_structural_report
 from loc_atpg import run_loc_atpg
-from ai_analyzer import run_ai_analysis
+from ai_analyzer import run_ai_analysis, run_transition_ai_analysis, AIAnalyzer
 from reporter import print_terminal_report, generate_html_report
 
 
@@ -84,6 +84,101 @@ def banner():
 │    Scan Insertion → DRC → ATPG → AI Analysis → Report│
 └──────────────────────────────────────────────────────┘
 """)
+
+
+def is_wsl() -> bool:
+    """Detect whether we're running under Windows Subsystem for Linux."""
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        with open("/proc/version", "r") as f:
+            return "microsoft" in f.read().lower()
+    except IOError:
+        return False
+
+
+def browser_url(path: str) -> str:
+    """
+    Return a file:// URL that opens in the user's *browser*.
+
+    On WSL, a Linux path like /home/... must be expressed as a Windows-visible
+    UNC URL (file://wsl.localhost/Ubuntu/home/...) — the plain file:///home/...
+    form does not resolve from a Windows browser. On native Linux/macOS the
+    ordinary file:// path is used.
+    """
+    import subprocess
+
+    abs_path = os.path.abspath(path)
+
+    if is_wsl():
+        try:
+            win_path = subprocess.check_output(
+                ["wslpath", "-w", abs_path], text=True
+            ).strip()
+            # \\wsl.localhost\Ubuntu\home\...  →  file://wsl.localhost/Ubuntu/home/...
+            return "file:" + win_path.replace("\\", "/")
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+
+    return f"file://{abs_path}"
+
+
+def clickable_link(path: str) -> str:
+    """
+    Return a terminal-clickable hyperlink using OSC 8 escape sequences,
+    pointing at the browser-openable URL. Supported by modern terminals
+    (Windows Terminal, VS Code, iTerm2, GNOME Terminal). Falls back to the
+    plain URL text in terminals that don't support OSC 8.
+    """
+    try:
+        url = browser_url(path)
+        # OSC 8 hyperlink: \033]8;;URL\033\\  TEXT  \033]8;;\033\\
+        return f"\033]8;;{url}\033\\{url}\033]8;;\033\\"
+    except Exception:
+        return path
+
+
+def open_in_browser(path: str) -> bool:
+    """
+    Open an HTML file in the default browser. Handles WSL (via explorer.exe),
+    native Linux (xdg-open), and macOS (open). Returns True on success.
+    """
+    import subprocess
+
+    abs_path = os.path.abspath(path)
+
+    try:
+        if is_wsl():
+            # Convert the Linux path to a Windows path, then hand to Windows.
+            try:
+                win_path = subprocess.check_output(
+                    ["wslpath", "-w", abs_path], text=True
+                ).strip()
+            except (subprocess.SubprocessError, FileNotFoundError):
+                win_path = abs_path
+
+            subprocess.Popen(
+                ["explorer.exe", win_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", abs_path])
+            return True
+
+        else:  # native Linux / other
+            subprocess.Popen(
+                ["xdg-open", abs_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+
+    except Exception as e:
+        print(f"  [WARNING] Could not auto-open browser: {e}")
+        return False
 
 
 def make_log_filename(input_path: str) -> str:
@@ -216,9 +311,22 @@ def run(args):
     if atpg_mode == 'structural':
         print_structural_report(fault_list)
 
+    # ── Step 5c: SAT-based deterministic ATPG on remaining hard faults ────
+    # Finds a simulation-verified pattern for each hard fault or PROVES it
+    # untestable (UNSAT of the good-vs-faulty miter). Enables the TEST
+    # coverage metric: detected / (total - proven untestable).
+    from sat_atpg import run_sat_atpg
+
+    run_sat_atpg(result, fault_list)
+
     print(
         f"\n[6/7] ATPG complete — Final coverage: {fault_list.coverage:.1f}%"
         f" (on original fault_list.total-fault list)"
+    )
+    print(
+        f"       Fault coverage : {fault_list.coverage:.2f}%   "
+        f"Test coverage : {fault_list.test_coverage:.2f}%   "
+        f"(proven untestable: {fault_list.untestable})"
     )
 
     # ── Print full stuck-at fault list AFTER ATPG ─────────────────────────
@@ -234,32 +342,51 @@ def run(args):
     )
 
     print(
-        f"\n  Stuck-at coverage     : {fault_list.coverage:.1f}% "
+        f"\n  Stuck-at   fault coverage : {fault_list.coverage:.2f}%  "
+        f"test coverage : {fault_list.test_coverage:.2f}% "
         f"(simulation-verified)"
     )
 
     print(
-        f"  Transition coverage  : {trans_fault_list.coverage:.1f}% "
+        f"  Transition fault coverage : {trans_fault_list.coverage:.2f}%  "
+        f"test coverage : {trans_fault_list.test_coverage:.2f}% "
         f"(LOC simulation-verified)"
     )
 
     # ── Step 7: AI Analysis ────────────────────────────────────────────────
     ai_analysis = ""
+    trans_ai_analysis = ""
 
     if args.ai:
         print(f"\n[7/7] AI Coverage Analysis ...")
 
-        ai_analysis = run_ai_analysis(result, fault_list, drc_report)
+        # Create one analyzer so credentials/backend are set up once and
+        # shared by both the stuck-at and transition analyses.
+        analyzer = AIAnalyzer(prompt_for_key=True)
 
+        # Stuck-at fault analysis
+        ai_analysis = run_ai_analysis(
+            result, fault_list, drc_report, analyzer=analyzer
+        )
         print(f"\n{ai_analysis}")
+
+        # Transition fault analysis
+        trans_ai_analysis = run_transition_ai_analysis(
+            result, trans_fault_list, analyzer=analyzer
+        )
+        print(f"\n{trans_ai_analysis}")
 
     else:
         print(f"\n[7/7] AI Analysis skipped (use --ai to enable)")
 
     print(f"\n ── FINAL COVERAGE SUMMARY ──")
 
-    print(f"  Stuck-at fault coverage : {fault_list.coverage:.1f}%")
-    print(f"  Transition fault coverage : {trans_fault_list.coverage:.1f}% (LOC)")
+    print(f"  Stuck-at   : fault coverage {fault_list.coverage:.2f}%  |  "
+          f"test coverage {fault_list.test_coverage:.2f}%  "
+          f"(proven untestable: {fault_list.untestable})")
+    print(f"  Transition : fault coverage {trans_fault_list.coverage:.2f}%  |  "
+          f"test coverage {trans_fault_list.test_coverage:.2f}%  "
+          f"(proven untestable: {trans_fault_list.untestable}, LOC)")
 
     # ── Report ────────────────────────────────────────────────────────────
     print(f"\n[Report] Generating reports ...")
@@ -272,10 +399,18 @@ def run(args):
     html_file = generate_html_report(
         result, chain, drc_report, fault_list,
         ai_analysis, random_coverage, dalgo_coverage,
-        args.output
+        args.output,
+        trans_fault_list=trans_fault_list,
+        trans_ai_analysis=trans_ai_analysis
     )
 
-    print(f"  HTML report saved: {html_file}")
+    print(f"  HTML report saved: {os.path.abspath(html_file)}")
+    print(f"  Open in browser  : {browser_url(html_file)}")
+
+    if getattr(args, 'open', False):
+        print(f"  Opening report in browser ...")
+        if open_in_browser(html_file):
+            print(f"  ✓ Report opened in browser")
 
     elapsed = time.time() - total_start
 
@@ -362,6 +497,12 @@ Examples:
         help='Run ATPG even if DRC has critical violations'
     )
 
+    parser.add_argument(
+        '--open',
+        action='store_true',
+        help='Automatically open the HTML report in the default browser'
+    )
+
     args = parser.parse_args()
 
     # ── Build design list ─────────────────────────────────────────────────
@@ -439,6 +580,7 @@ Examples:
             seed=args.seed,
             ai=args.ai,
             force=args.force,
+            open=args.open,
         )
 
         t0 = time.time()

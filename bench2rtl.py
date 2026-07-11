@@ -57,7 +57,7 @@ def sanitize(name: str) -> str:
 # ── Parser ──────────────────────────────────────────────────────────────────
 
 def parse_bench(filepath: str):
-"""
+    """
     Parse ISCAS .bench file and extract circuit components.
 
     Returns:
@@ -129,7 +129,7 @@ def parse_bench(filepath: str):
         if m:
             q = sanitize(m.group(1))
             d = sanitize(m.group(2))
-dffs.append((q, d))
+            dffs.append((q, d))
 
             print(f"    Line {lineno:4d}: DFF    → Q={q}  D={d}")
             continue
