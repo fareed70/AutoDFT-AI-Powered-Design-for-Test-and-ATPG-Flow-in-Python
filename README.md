@@ -1,4 +1,4 @@
-# AutoDFT — Automated Design-for-Test & ATPG Flow in Python
+# AutoDFT — AI-Powered Automated Design-for-Test & ATPG Flow in Python
 
 AutoDFT is a pure-Python Design-for-Test (DFT) automation tool. It takes an RTL
 Verilog design (or an ISCAS-89 / ITC-99 `.bench` netlist), inserts a full scan
@@ -119,7 +119,8 @@ RTL Verilog ──► Parse (verilog_parser.py)
 | `DOCUMENTATION.md` | Full documentation (flow details, algorithms, metrics) |
 
 Run artifacts (`*_struct.v`, `*_scan.v`, `*.log`, `*_report.html`) are
-generated per design next to the input file and are git-ignored.
+generated per design next to the input file. This repository includes the
+artifacts from full ISCAS-89 / ITC-99 benchmark runs as reference results.
 
 ## Documentation
 
