@@ -7,7 +7,7 @@ SAT-based) plus LOC transition-fault ATPG. Results are reported in the terminal
 and as an interactive HTML dashboard, optionally with an AI-generated coverage
 analysis.
 
-Repository: <https://github.com/fareed70/Adft>
+Repository: <https://github.com/fareed70/AutoDFT-AI-Powered-Design-for-Test-and-ATPG-Flow-in-Python>
 
 ---
 
