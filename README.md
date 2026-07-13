@@ -74,13 +74,13 @@ python3 main.py --batch designs.txt --patterns 500
 
 Measured on ISCAS-89 and ITC-99 benchmarks (simulation-verified coverage):
 
-| Design | Faults | Stuck-at fault cov. | Stuck-at test cov. | Transition cov. (LOC) |
-|---|---|---|---|---|
-| s5378  | 5,990  | 97.7%  | —       | 75.1% |
-| s38417 | 47,690 | 99.97% | 100.00% | 97.96% |
-| s38584 | 41,438 | 98.51% | 100.00% | 74.78% |
-| b20    | 40,412 | 94.94% | 95.03%  | 78.46% |
-| b21    | 41,102 | 95.74% | 95.86%  | 76.54% |
+| Design | Faults | Stuck-at fault cov. | Transition cov. (LOC) |
+|---|---|---|---|
+| s5378  | 5,990  | 97.7%  | 75.1% |
+| s38417 | 47,690 | 99.97% | 97.96% |
+| s38584 | 41,438 | 98.51% | 74.78% |
+| b20    | 40,412 | 94.94% | 78.46% |
+| b21    | 41,102 | 95.74% | 76.54% |
 
 *Test coverage excludes faults proven untestable (redundant) by the SAT
 engine.*
