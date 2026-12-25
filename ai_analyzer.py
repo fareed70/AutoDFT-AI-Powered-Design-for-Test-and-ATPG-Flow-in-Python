@@ -30,7 +30,7 @@ from fault_modeler import FaultList, Fault
 from verilog_parser import ParseResult
 from scan_drc import DRCReport
 
-GENIE_CREDENTIALS_FILE = "/proj/verif_release_ro/genie-credentials/current/lib/credentials"
+
 MODEL = "claude-sonnet-4-6"
 
 
@@ -54,7 +54,6 @@ def load_genie_env() -> bool:
 
     api_key = base64.b64decode(api_key_b64).decode()
 
-    os.environ["ANTHROPIC_BASE_URL"] = "https://llm-api.amd.com/Anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "dummy"
     os.environ["ANTHROPIC_CUSTOM_HEADERS"] = (
         f"Ocp-Apim-Subscription-Key: {api_key}, user: {os.environ.get('USER', '')}"
