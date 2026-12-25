@@ -37,7 +37,7 @@ python3 main.py --batch designs.txt --patterns 500
 | `--patterns` | 200 | Number of random ATPG patterns |
 | `--backtracks` | 50 | D-algorithm backtracks per fault |
 | `--seed` | 42 | Random seed |
-| `--ai` | off | Enable AI coverage analysis via AMD Genie |
+| `--ai` | off | Enable AI coverage analysis via Claude |
 | `--force` | off | Run ATPG even if DRC has critical violations |
 | `--open` | off | Automatically open the HTML report in the default browser |
 
@@ -73,8 +73,7 @@ The `main.py` pipeline executes these steps per design:
 7. **LOC Transition ATPG** — `loc_atpg.py` runs Launch-on-Capture two-cycle
    tests for slow-to-rise (STR) and slow-to-fall (STF) transition faults.
 8. **AI Analysis (optional)** — `ai_analyzer.py` sends the grounded fault
-   categorization (already computed by the ATPG algorithms) to Claude via AMD
-   Genie. The AI explains results; it never invents coverage numbers.
+   categorization (already computed by the ATPG algorithms) to Claude via API. The AI explains results; it never invents coverage numbers.
 9. **Reporting** — `reporter.py` prints a colored terminal summary and writes a
    full interactive HTML dashboard.
 
