@@ -133,7 +133,7 @@ The `main.py` pipeline executes these steps per design:
 
 | Module | Purpose |
 |---|---|
-| `ai_analyzer.py` / `ai.py` | AI coverage analysis via Claude (AMD Genie). Only explains grounded, tool-computed results. |
+| `ai_analyzer.py` / `ai.py` | AI coverage analysis via Claude. Only explains grounded, tool-computed results. |
 | `reporter.py` | Colored terminal summary + interactive HTML dashboard. |
 
 ---
