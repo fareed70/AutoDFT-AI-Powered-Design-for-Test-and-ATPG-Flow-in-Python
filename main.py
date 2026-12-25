@@ -488,7 +488,7 @@ Examples:
     parser.add_argument(
         '--ai',
         action='store_true',
-        help='Enable AI coverage analysis via AMD Genie'
+        help='Enable AI coverage analysis'
     )
 
     parser.add_argument(
